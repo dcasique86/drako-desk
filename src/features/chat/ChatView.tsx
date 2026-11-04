@@ -182,6 +182,13 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
   };
 
   const removeMessage = async (id: string) => {
+    const ok = await confirm({
+      title: "Eliminar mensaje",
+      description: "El mensaje se borrará de tu historial local. No se puede deshacer.",
+      confirmLabel: "Eliminar",
+      tone: "danger",
+    });
+    if (!ok) return;
     await chatApi.deleteMessage(id);
     if (activeId) await loadMessages(activeId);
   };

@@ -42,6 +42,11 @@
   app-region: drag;
 }
 
+/* Los hijos no interceptan el arrastre de la ventana nativa. */
+.titlebar-drag > * {
+  pointer-events: none;
+}
+
 .titlebar-mark {
   width: 16px;
   height: 16px;

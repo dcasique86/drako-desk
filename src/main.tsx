@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "@/app/App";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OverlayProvider } from "@/components/Overlays";
 
 import "@/styles/tokens.css";
@@ -23,8 +24,10 @@ if ("__TAURI_INTERNALS__" in window) {
 
 createRoot(container).render(
   <StrictMode>
-    <OverlayProvider>
-      <App />
-    </OverlayProvider>
+    <ErrorBoundary>
+      <OverlayProvider>
+        <App />
+      </OverlayProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );

@@ -1042,7 +1042,6 @@
 
 .focus-ring-progress {
   fill: none;
-  stroke: url(#none);
   stroke: var(--accent);
   stroke-width: 7;
   stroke-linecap: round;

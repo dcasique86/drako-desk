@@ -890,3 +890,69 @@
   line-height: 1.6;
   margin-top: 2px;
 }
+
+/* ---------- Pantalla de error ---------- */
+
+.error-screen {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-6);
+  background:
+    radial-gradient(700px 420px at 50% 0%, rgba(255, 107, 107, 0.08), transparent 65%),
+    var(--bg-base);
+}
+
+.error-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 520px;
+  padding: var(--sp-7);
+  border-radius: var(--r-xl);
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-lg);
+}
+
+.error-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: var(--danger-ghost);
+  color: var(--danger);
+}
+
+.error-title {
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-top: 4px;
+}
+
+.error-text {
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.error-detail {
+  width: 100%;
+  max-height: 120px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 6px 0;
+}

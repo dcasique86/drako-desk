@@ -436,20 +436,24 @@ export function SettingsView() {
                       onKeyDown={(event) => {
                         if (event.key === "Enter") void saveKey();
                       }}
-                      disabled={!isDesktop}
+                      disabled={!isDesktop || provider === "none"}
                       aria-label="Clave de API"
                     />
                     <Button
                       variant="secondary"
                       onClick={() => void saveKey()}
                       loading={savingKey}
-                      disabled={!apiKey.trim() || !isDesktop}
+                      disabled={!apiKey.trim() || !isDesktop || provider === "none"}
                     >
                       Guardar clave
                     </Button>
                   </div>
 
-                  {!isDesktop ? (
+                  {provider === "none" ? (
+                    <p className="section-note tight">
+                      Elige un proveedor arriba y guarda la configuración antes de añadir la clave.
+                    </p>
+                  ) : !isDesktop ? (
                     <p className="section-note tight">
                       La gestión de claves requiere la aplicación de escritorio.
                     </p>

@@ -13,15 +13,22 @@ export function TitleBar() {
   useEffect(() => {
     if (!isDesktop) return;
     let dispose: (() => void) | undefined;
+    let cancelled = false;
     (async () => {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       const win = getCurrentWindow();
+      if (cancelled) return;
       setMaximized(await win.isMaximized());
-      dispose = await win.onResized(async () => {
+      const unlisten = await win.onResized(async () => {
         setMaximized(await win.isMaximized());
       });
+      if (cancelled) unlisten();
+      else dispose = unlisten;
     })();
-    return () => dispose?.();
+    return () => {
+      cancelled = true;
+      dispose?.();
+    };
   }, []);
 
   return (

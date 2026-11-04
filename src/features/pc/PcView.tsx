@@ -66,8 +66,10 @@ export function PcView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   );
 
   useEffect(() => {
-    if (canRead && !listing && !browsing) void browse();
-  }, [canRead, listing, browsing, browse]);
+    // Solo intenta cargar automáticamente una vez. Sin `!error`, un fallo
+    // volvería a disparar la petición en bucle y ocultaría el mensaje real.
+    if (canRead && !listing && !browsing && !error) void browse();
+  }, [canRead, listing, browsing, error, browse]);
 
   const togglePermission = async (key: PermissionKey, granted: boolean) => {
     const definition = PERMISSION_DEFINITIONS.find((item) => item.key === key);
