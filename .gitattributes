@@ -1,0 +1,16 @@
+# Normaliza finales de línea en el repositorio (se guardan siempre con LF).
+* text=auto eol=lf
+
+# Binarios: sin conversión ni diffs de texto.
+*.png binary
+*.ico binary
+*.icns binary
+*.exe binary
+*.dll binary
+*.db binary
+*.db-wal binary
+*.db-shm binary
+
+# Lockfiles: no mostrar diffs gigantes en revisiones.
+package-lock.json -diff linguist-generated=true
+src-tauri/Cargo.lock -diff linguist-generated=true
