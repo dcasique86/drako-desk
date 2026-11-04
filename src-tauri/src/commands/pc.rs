@@ -37,11 +37,23 @@ fn allowed_roots() -> Vec<DirectoryRoot> {
         .collect()
 }
 
+/// Devuelve la ruta tal como debe mostrarse al usuario, sin el prefijo
+/// "verbatim" que añade `canonicalize` en Windows (`\\?\` o `\\?\UNC\`).
+fn display_path(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    match raw.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+    }
+}
+
+/// Normaliza una ruta para poder compararla con otra.
+///
+/// `std::fs::canonicalize` en Windows devuelve rutas "verbatim" con el prefijo
+/// `\\?\`. Sin quitarlo, comparar la ruta canonicalizada con las carpetas
+/// permitidas falla siempre y el explorador niega cualquier acceso.
 fn normalize(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_lowercase()
+    display_path(path).trim_end_matches('\\').to_lowercase()
 }
 
 fn is_within(path: &Path, root: &Path) -> bool {
@@ -149,9 +161,13 @@ pub fn pc_list_dir(
 
         entries.push(DirEntry {
             name,
-            path: entry_path.to_string_lossy().to_string(),
+            path: display_path(&entry_path),
             is_directory: metadata.is_dir(),
-            size: if metadata.is_file() { metadata.len() } else { 0 },
+            size: if metadata.is_file() {
+                metadata.len()
+            } else {
+                0
+            },
             modified,
         });
     }
@@ -167,14 +183,14 @@ pub fn pc_list_dir(
             .iter()
             .any(|root| is_within(candidate, Path::new(&root.path)));
         if inside {
-            Some(candidate.to_string_lossy().to_string())
+            Some(display_path(candidate))
         } else {
             None
         }
     });
 
     Ok(DirListing {
-        path: target.to_string_lossy().to_string(),
+        path: display_path(&target),
         parent,
         entries,
     })
@@ -194,6 +210,59 @@ pub fn pc_open_path(
     let target = ensure_allowed(Path::new(&path), &state.data_dir)?;
 
     app.opener()
-        .open_path(target, None::<&str>)
+        .open_path(target.to_string_lossy().to_string(), None::<&str>)
         .map_err(|err| AppError::new("OPEN_PATH", format!("No se pudo abrir la ruta: {err}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normaliza_rutas_verbatim_de_windows() {
+        let verbatim = Path::new(r"\\?\C:\Users\Ana\Documents");
+        let plain = Path::new(r"C:\Users\Ana\Documents");
+        assert_eq!(normalize(verbatim), normalize(plain));
+    }
+
+    #[test]
+    fn normaliza_rutas_unc_verbatim() {
+        let verbatim = Path::new(r"\\?\UNC\servidor\equipo\carpeta");
+        let plain = Path::new(r"\\servidor\equipo\carpeta");
+        assert_eq!(normalize(verbatim), normalize(plain));
+    }
+
+    #[test]
+    fn muestra_rutas_sin_prefijo_verbatim() {
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\Users\Ana\Documents")),
+            r"C:\Users\Ana\Documents"
+        );
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\servidor\equipo")),
+            r"\\servidor\equipo"
+        );
+        assert_eq!(display_path(Path::new(r"C:\Users\Ana")), r"C:\Users\Ana");
+    }
+
+    #[test]
+    fn acepta_la_carpeta_y_sus_hijos() {
+        let root = Path::new(r"\\?\C:\Users\Ana\Documents");
+        assert!(is_within(root, Path::new(r"C:\Users\Ana\Documents")));
+        assert!(is_within(
+            Path::new(r"\\?\C:\Users\Ana\Documents\Proyectos"),
+            Path::new(r"C:\Users\Ana\Documents")
+        ));
+    }
+
+    #[test]
+    fn rechaza_rutas_fuera_de_la_carpeta() {
+        let root = Path::new(r"C:\Users\Ana\Documents");
+        assert!(!is_within(
+            Path::new(r"C:\Users\Ana\DocumentsSecretos"),
+            root
+        ));
+        assert!(!is_within(Path::new(r"C:\Windows\System32"), root));
+        assert!(!is_within(Path::new(r"C:\Users\Ana"), root));
+    }
 }

@@ -8,7 +8,11 @@ const KEYRING_SERVICE: &str = "com.drako.desk";
 const KEYRING_ACCOUNT_PREFIX: &str = "ai.";
 
 fn entry(provider: &str) -> Result<keyring::Entry, AppError> {
-    keyring::Entry::new(KEYRING_SERVICE, &format!("{KEYRING_ACCOUNT_PREFIX}{provider}")).map_err(|err| {
+    keyring::Entry::new(
+        KEYRING_SERVICE,
+        &format!("{KEYRING_ACCOUNT_PREFIX}{provider}"),
+    )
+    .map_err(|err| {
         AppError::new(
             "KEYRING_UNAVAILABLE",
             format!("No se pudo acceder al Administrador de credenciales: {err}"),
@@ -43,9 +47,12 @@ pub fn set_key(provider: &str, key: &str) -> Result<(), AppError> {
     if key.len() < 10 {
         return Err(AppError::invalid("La clave parece demasiado corta."));
     }
-    entry(provider)?
-        .set_password(key)
-        .map_err(|err| AppError::new("KEYRING_WRITE", format!("No se pudo guardar la clave: {err}")))
+    entry(provider)?.set_password(key).map_err(|err| {
+        AppError::new(
+            "KEYRING_WRITE",
+            format!("No se pudo guardar la clave: {err}"),
+        )
+    })
 }
 
 pub fn clear_key(provider: &str) -> Result<(), AppError> {
@@ -96,7 +103,12 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
         .timeout(Duration::from_secs(90))
         .user_agent("DrakoDesk/0.1")
         .build()
-        .map_err(|err| AppError::new("HTTP_CLIENT", format!("No se pudo preparar la conexión: {err}")))?;
+        .map_err(|err| {
+            AppError::new(
+                "HTTP_CLIENT",
+                format!("No se pudo preparar la conexión: {err}"),
+            )
+        })?;
 
     let response = client
         .post(&url)

@@ -86,7 +86,8 @@ fn local_day(iso: &str) -> Option<NaiveDate> {
 #[tauri::command]
 pub fn focus_stats(state: State<'_, AppState>) -> Result<FocusStats, AppError> {
     let conn = state.conn()?;
-    let mut stmt = conn.prepare("SELECT started_at, duration_seconds, completed FROM focus_sessions")?;
+    let mut stmt =
+        conn.prepare("SELECT started_at, duration_seconds, completed FROM focus_sessions")?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,

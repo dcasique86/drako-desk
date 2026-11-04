@@ -34,7 +34,11 @@ pub fn settings_get_all(state: State<'_, AppState>) -> Result<HashMap<String, St
 }
 
 #[tauri::command]
-pub fn settings_set(state: State<'_, AppState>, key: String, value: String) -> Result<(), AppError> {
+pub fn settings_set(
+    state: State<'_, AppState>,
+    key: String,
+    value: String,
+) -> Result<(), AppError> {
     if !EDITABLE_KEYS.contains(&key.as_str()) {
         return Err(AppError::invalid("Ajuste no permitido."));
     }
@@ -117,7 +121,9 @@ pub fn ai_config_set(
 #[tauri::command]
 pub fn ai_key_set(provider: String, key: String) -> Result<(), AppError> {
     if !ALLOWED_PROVIDERS.contains(&provider.as_str()) || provider == "none" {
-        return Err(AppError::invalid("Proveedor no válido para guardar una clave."));
+        return Err(AppError::invalid(
+            "Proveedor no válido para guardar una clave.",
+        ));
     }
     ai::set_key(&provider, &key)
 }

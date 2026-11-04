@@ -11,9 +11,15 @@ const VALID_COLOR: &str = "#ff7a45";
 
 fn compute_streak(logs: &[String], today: NaiveDate) -> i64 {
     let mut cursor = today;
-    if !logs.iter().any(|day| day == &cursor.format("%Y-%m-%d").to_string()) {
-        cursor = cursor - Duration::days(1);
-        if !logs.iter().any(|day| day == &cursor.format("%Y-%m-%d").to_string()) {
+    if !logs
+        .iter()
+        .any(|day| day == &cursor.format("%Y-%m-%d").to_string())
+    {
+        cursor -= Duration::days(1);
+        if !logs
+            .iter()
+            .any(|day| day == &cursor.format("%Y-%m-%d").to_string())
+        {
             return 0;
         }
     }
@@ -23,7 +29,7 @@ fn compute_streak(logs: &[String], today: NaiveDate) -> i64 {
         let key = cursor.format("%Y-%m-%d").to_string();
         if logs.iter().any(|day| day == &key) {
             streak += 1;
-            cursor = cursor - Duration::days(1);
+            cursor -= Duration::days(1);
         } else {
             break;
         }
@@ -55,7 +61,8 @@ pub fn habits_list(state: State<'_, AppState>) -> Result<Vec<HabitWithLogs>, App
     let today = db::today_local();
     let mut result = Vec::with_capacity(habits.len());
 
-    let mut log_stmt = conn.prepare("SELECT day FROM habit_logs WHERE habit_id = ?1 ORDER BY day ASC")?;
+    let mut log_stmt =
+        conn.prepare("SELECT day FROM habit_logs WHERE habit_id = ?1 ORDER BY day ASC")?;
 
     for habit in habits {
         let logs: Vec<String> = log_stmt
@@ -81,10 +88,14 @@ pub fn habits_create(
 ) -> Result<Habit, AppError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(AppError::invalid("El nombre del hábito no puede estar vacío."));
+        return Err(AppError::invalid(
+            "El nombre del hábito no puede estar vacío.",
+        ));
     }
     if name.chars().count() > 120 {
-        return Err(AppError::invalid("El nombre es demasiado largo (máximo 120 caracteres)."));
+        return Err(AppError::invalid(
+            "El nombre es demasiado largo (máximo 120 caracteres).",
+        ));
     }
     if !color.starts_with('#') || color.len() < 4 || color.len() > 9 {
         return Err(AppError::invalid("Color no válido."));
@@ -175,4 +186,47 @@ pub fn habits_delete(state: State<'_, AppState>, id: String) -> Result<(), AppEr
     let conn = state.conn()?;
     conn.execute("DELETE FROM habits WHERE id = ?1", params![id])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn day(value: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d").expect("fecha válida")
+    }
+
+    fn logs(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn racha_vacia_es_cero() {
+        assert_eq!(compute_streak(&[], day("2026-11-04")), 0);
+    }
+
+    #[test]
+    fn racha_cuenta_dias_consecutivos_hasta_hoy() {
+        let marcas = logs(&["2026-11-02", "2026-11-03", "2026-11-04"]);
+        assert_eq!(compute_streak(&marcas, day("2026-11-04")), 3);
+    }
+
+    #[test]
+    fn racha_sigue_viva_si_ayer_se_cumplio() {
+        let marcas = logs(&["2026-11-02", "2026-11-03"]);
+        assert_eq!(compute_streak(&marcas, day("2026-11-04")), 2);
+    }
+
+    #[test]
+    fn racha_se_corta_con_hueco() {
+        let marcas = logs(&["2026-11-01", "2026-11-03", "2026-11-04"]);
+        assert_eq!(compute_streak(&marcas, day("2026-11-04")), 2);
+    }
+
+    #[test]
+    fn racha_antigua_ya_no_cuenta() {
+        let marcas = logs(&["2026-10-01", "2026-10-02"]);
+        assert_eq!(compute_streak(&marcas, day("2026-11-04")), 0);
+    }
 }

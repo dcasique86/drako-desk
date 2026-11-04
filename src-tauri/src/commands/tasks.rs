@@ -2,10 +2,10 @@ use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension};
 use tauri::State;
 
+use crate::db;
 use crate::error::AppError;
 use crate::models::{NewTask, Task, TaskPatch};
 use crate::state::AppState;
-use crate::db;
 
 const COLUMNS: &str =
     "id, title, notes, status, priority, due_date, created_at, updated_at, completed_at";
@@ -37,10 +37,14 @@ fn fetch(conn: &Connection, id: &str) -> Result<Task, AppError> {
 fn validate_title(title: &str) -> Result<String, AppError> {
     let trimmed = title.trim();
     if trimmed.is_empty() {
-        return Err(AppError::invalid("El título de la tarea no puede estar vacío."));
+        return Err(AppError::invalid(
+            "El título de la tarea no puede estar vacío.",
+        ));
     }
     if trimmed.chars().count() > 500 {
-        return Err(AppError::invalid("El título es demasiado largo (máximo 500 caracteres)."));
+        return Err(AppError::invalid(
+            "El título es demasiado largo (máximo 500 caracteres).",
+        ));
     }
     Ok(trimmed.to_string())
 }
@@ -81,9 +85,13 @@ pub fn tasks_create(state: State<'_, AppState>, input: NewTask) -> Result<Task, 
     let title = validate_title(&input.title)?;
     let due_date = validate_day(input.due_date)?;
     let priority = input.priority.unwrap_or(1).clamp(0, 2);
-    let notes = input
-        .notes
-        .and_then(|value| if value.trim().is_empty() { None } else { Some(value.trim().to_string()) });
+    let notes = input.notes.and_then(|value| {
+        if value.trim().is_empty() {
+            None
+        } else {
+            Some(value.trim().to_string())
+        }
+    });
 
     let id = db::new_id();
     let now = db::now_iso();
@@ -99,7 +107,11 @@ pub fn tasks_create(state: State<'_, AppState>, input: NewTask) -> Result<Task, 
 }
 
 #[tauri::command]
-pub fn tasks_update(state: State<'_, AppState>, id: String, patch: TaskPatch) -> Result<Task, AppError> {
+pub fn tasks_update(
+    state: State<'_, AppState>,
+    id: String,
+    patch: TaskPatch,
+) -> Result<Task, AppError> {
     let conn = state.conn()?;
     let mut task = fetch(&conn, &id)?;
 

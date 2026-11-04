@@ -37,10 +37,14 @@ pub fn memories_add(
 ) -> Result<Memory, AppError> {
     let content = content.trim();
     if content.is_empty() {
-        return Err(AppError::invalid("La nota de memoria no puede estar vacía."));
+        return Err(AppError::invalid(
+            "La nota de memoria no puede estar vacía.",
+        ));
     }
     if content.chars().count() > 2000 {
-        return Err(AppError::invalid("La nota es demasiado larga (máximo 2000 caracteres)."));
+        return Err(AppError::invalid(
+            "La nota es demasiado larga (máximo 2000 caracteres).",
+        ));
     }
 
     let id = db::new_id();

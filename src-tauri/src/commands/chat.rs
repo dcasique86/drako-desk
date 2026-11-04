@@ -168,7 +168,7 @@ pub fn chat_message_delete(state: State<'_, AppState>, id: String) -> Result<(),
 
 fn system_prompt(memories: &[String]) -> String {
     let now = Local::now();
-    let fecha = now.format("%A, %d de %B de %Y · %H:%M").to_string();
+    let fecha = now.format("%d/%m/%Y · %H:%M").to_string();
 
     let mut prompt = String::from(
         "Eres Drako, el asistente personal de escritorio del usuario en Windows.\n\
@@ -207,7 +207,9 @@ pub async fn chat_send(
         return Err(AppError::invalid("El mensaje está vacío."));
     }
     if content.chars().count() > 8000 {
-        return Err(AppError::invalid("El mensaje es demasiado largo (máximo 8000 caracteres)."));
+        return Err(AppError::invalid(
+            "El mensaje es demasiado largo (máximo 8000 caracteres).",
+        ));
     }
 
     let (user_message, history, memories, provider, model, base_url) = {
@@ -245,9 +247,8 @@ pub async fn chat_send(
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
-        let mut memory_stmt = conn.prepare(
-            "SELECT content FROM memories ORDER BY created_at DESC LIMIT 40",
-        )?;
+        let mut memory_stmt =
+            conn.prepare("SELECT content FROM memories ORDER BY created_at DESC LIMIT 40")?;
         let memories: Vec<String> = memory_stmt
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -272,9 +273,7 @@ pub async fn chat_send(
     // El último mensaje del historial es el que acaba de escribir el usuario:
     // se excluye para no duplicarlo al enviar `user_message` aparte.
     let history_slice = match history.last() {
-        Some((role, text)) if role == "user" && text == &content => {
-            &history[..history.len() - 1]
-        }
+        Some((role, text)) if role == "user" && text == &content => &history[..history.len() - 1],
         _ => &history[..],
     };
 

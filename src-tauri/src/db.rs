@@ -159,9 +159,11 @@ fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
 
 pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, AppError> {
     let value = conn
-        .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| {
-            row.get::<_, String>(0)
-        })
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
         .optional()?;
     Ok(value)
 }
@@ -199,4 +201,55 @@ pub fn require_permission(conn: &Connection, key: &str) -> Result<(), AppError> 
 
 pub fn today_local() -> NaiveDate {
     Local::now().date_naive()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crea_esquema_y_valores_por_defecto() {
+        let path = std::env::temp_dir().join(format!("drako-test-{}.db", new_id()));
+        let conn = open(&path).expect("la base de datos debe abrirse");
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("user_version");
+        assert_eq!(version, 1);
+
+        assert!(is_granted(&conn, "pc.system_info").expect("permiso"));
+        assert!(!is_granted(&conn, "pc.read_files").expect("permiso"));
+        assert_eq!(
+            get_setting(&conn, "ai.provider")
+                .expect("ajuste")
+                .as_deref(),
+            Some("none")
+        );
+
+        set_setting(&conn, "ui.density", "compact").expect("escritura");
+        assert_eq!(
+            get_setting(&conn, "ui.density")
+                .expect("lectura")
+                .as_deref(),
+            Some("compact")
+        );
+
+        drop(conn);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
+
+    #[test]
+    fn rechaza_permiso_no_concedido() {
+        let path = std::env::temp_dir().join(format!("drako-test-{}.db", new_id()));
+        let conn = open(&path).expect("la base de datos debe abrirse");
+        let result = require_permission(&conn, "pc.read_files");
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().code, "PERMISSION_DENIED");
+        drop(conn);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+        }
+    }
 }
