@@ -1,0 +1,202 @@
+use std::path::Path;
+
+use chrono::{Local, NaiveDate, SecondsFormat, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::error::AppError;
+
+pub const DEFAULT_AI_BASE_URL: &str = "https://api.openai.com/v1";
+pub const DEFAULT_AI_MODEL: &str = "gpt-4o-mini";
+
+pub const PERMISSION_KEYS: [&str; 5] = [
+    "pc.system_info",
+    "pc.read_files",
+    "pc.open_paths",
+    "pc.launch_apps",
+    "actions.without_confirmation",
+];
+
+pub fn now_iso() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+pub fn open(path: &Path) -> Result<Connection, AppError> {
+    let conn = Connection::open(path)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+fn migrate(conn: &Connection) -> Result<(), AppError> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+
+    if version < 1 {
+        conn.execute_batch(
+            r#"
+            BEGIN;
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key        TEXT PRIMARY KEY,
+                value      TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tasks (
+                id           TEXT PRIMARY KEY,
+                title        TEXT NOT NULL,
+                notes        TEXT,
+                status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done')),
+                priority     INTEGER NOT NULL DEFAULT 1,
+                due_date     TEXT,
+                created_at   TEXT NOT NULL,
+                updated_at   TEXT NOT NULL,
+                completed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status, priority DESC);
+
+            CREATE TABLE IF NOT EXISTS habits (
+                id              TEXT PRIMARY KEY,
+                name            TEXT NOT NULL,
+                color           TEXT NOT NULL,
+                target_per_week INTEGER NOT NULL DEFAULT 7,
+                archived        INTEGER NOT NULL DEFAULT 0,
+                created_at      TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS habit_logs (
+                habit_id   TEXT NOT NULL REFERENCES habits(id) ON DELETE CASCADE,
+                day        TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (habit_id, day)
+            );
+
+            CREATE TABLE IF NOT EXISTS focus_sessions (
+                id               TEXT PRIMARY KEY,
+                label            TEXT NOT NULL,
+                duration_seconds INTEGER NOT NULL,
+                completed        INTEGER NOT NULL DEFAULT 0,
+                started_at       TEXT NOT NULL,
+                ended_at         TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_focus_started ON focus_sessions(started_at DESC);
+
+            CREATE TABLE IF NOT EXISTS conversations (
+                id         TEXT PRIMARY KEY,
+                title      TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS messages (
+                id              TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                role            TEXT NOT NULL CHECK (role IN ('user','assistant','system')),
+                content         TEXT NOT NULL,
+                created_at      TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_messages_conversation
+                ON messages(conversation_id, created_at);
+
+            CREATE TABLE IF NOT EXISTS memories (
+                id         TEXT PRIMARY KEY,
+                kind       TEXT NOT NULL DEFAULT 'nota',
+                content    TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS permissions (
+                key        TEXT PRIMARY KEY,
+                granted    INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
+            PRAGMA user_version = 1;
+            COMMIT;
+            "#,
+        )?;
+    }
+
+    seed_defaults(conn)?;
+    Ok(())
+}
+
+fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
+    let now = now_iso();
+
+    let defaults: [(&str, &str); 5] = [
+        ("ai.provider", "none"),
+        ("ai.baseUrl", DEFAULT_AI_BASE_URL),
+        ("ai.model", DEFAULT_AI_MODEL),
+        ("ui.density", "comfortable"),
+        ("app.onboarding", "1"),
+    ];
+
+    for (key, value) in defaults {
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO NOTHING",
+            params![key, value, now],
+        )?;
+    }
+
+    for key in PERMISSION_KEYS {
+        let granted = if key == "pc.system_info" { 1 } else { 0 };
+        conn.execute(
+            "INSERT INTO permissions (key, granted, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO NOTHING",
+            params![key, granted, now],
+        )?;
+    }
+
+    Ok(())
+}
+
+pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, AppError> {
+    let value = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()?;
+    Ok(value)
+}
+
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![key, value, now_iso()],
+    )?;
+    Ok(())
+}
+
+pub fn is_granted(conn: &Connection, key: &str) -> Result<bool, AppError> {
+    let granted = conn
+        .query_row(
+            "SELECT granted FROM permissions WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    Ok(granted != 0)
+}
+
+pub fn require_permission(conn: &Connection, key: &str) -> Result<(), AppError> {
+    if is_granted(conn, key)? {
+        Ok(())
+    } else {
+        Err(AppError::permission_denied(format!(
+            "El permiso «{key}» está desactivado. Actívalo en Ajustes → Permisos."
+        )))
+    }
+}
+
+pub fn today_local() -> NaiveDate {
+    Local::now().date_naive()
+}

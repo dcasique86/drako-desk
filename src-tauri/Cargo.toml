@@ -1,0 +1,43 @@
+[package]
+name = "drako-desk"
+version = "0.1.0"
+description = "Drako Desk — asistente personal de escritorio"
+authors = ["Drako Desk"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "drako_desk_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-autostart = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = "0.4"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+keyring = { version = "3", features = ["windows-native"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+sysinfo = "0.33"
+dirs = "6"
+
+[profile.dev]
+# Equipo modesto (8 GB): compilación más ligera y sin LTO.
+incremental = true
+opt-level = 0
+debug = 1
+lto = false
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

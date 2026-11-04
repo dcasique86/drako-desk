@@ -1,0 +1,41 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+
+# Build frontend
+dist/
+dist-ssr/
+*.local
+
+# Build Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/gen/android/
+src-tauri/gen/apple/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+
+# Base de datos local (se crea en el directorio de datos de la app)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editores
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# Logs
+*.log
+npm-debug.log*

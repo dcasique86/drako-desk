@@ -1,0 +1,65 @@
+import { useEffect, useState } from "react";
+import { Icon } from "@/components/Icon";
+import {
+  closeWindow,
+  isDesktop,
+  minimizeWindow,
+  toggleMaximizeWindow,
+} from "@/lib/bridge";
+
+export function TitleBar() {
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    let dispose: (() => void) | undefined;
+    (async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      setMaximized(await win.isMaximized());
+      dispose = await win.onResized(async () => {
+        setMaximized(await win.isMaximized());
+      });
+    })();
+    return () => dispose?.();
+  }, []);
+
+  return (
+    <header className="titlebar" data-maximized={maximized}>
+      <div className="titlebar-drag" data-tauri-drag-region>
+        <span className="titlebar-mark" aria-hidden="true">
+          <Icon name="logo" size={11} strokeWidth={2} />
+        </span>
+        <span className="titlebar-title">Drako Desk</span>
+        <span className="titlebar-mode" data-mode={isDesktop ? "desktop" : "browser"}>
+          {isDesktop ? "Escritorio" : "Vista previa · sin backend"}
+        </span>
+      </div>
+
+      {isDesktop ? (
+        <div className="window-controls">
+          <button type="button" className="window-btn" aria-label="Minimizar" onClick={() => void minimizeWindow()}>
+            <Icon name="minus" />
+          </button>
+          <button
+            type="button"
+            className="window-btn"
+            aria-label={maximized ? "Restaurar" : "Maximizar"}
+            onClick={() => void toggleMaximizeWindow()}
+          >
+            <Icon name={maximized ? "restore" : "maximize"} />
+          </button>
+          <button
+            type="button"
+            className="window-btn"
+            data-variant="close"
+            aria-label="Cerrar"
+            onClick={() => void closeWindow()}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+      ) : null}
+    </header>
+  );
+}
