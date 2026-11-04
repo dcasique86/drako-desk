@@ -111,6 +111,18 @@ Ruta por defecto en Windows:
 Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
 `conversations`, `messages`, `memories`, `permissions`.
 
+## Verificación (0.1.0)
+
+Comprobado en este equipo (Windows 11, build 26300):
+
+- `npm run typecheck` y `npm run build` sin errores.
+- `cargo test --lib`: 12 pruebas (rachas, normalización de rutas, esquema y permisos).
+- `cargo clippy -- -D warnings` sin avisos.
+- App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
+  permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
+- Inicio con Windows: alta y baja verificadas en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+- Chat sin clave: muestra un aviso honesto y no inventa respuestas.
+
 ## Siguientes pasos
 
 1. Probar el chat con una clave real y ajustar el prompt de personalidad.
