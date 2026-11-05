@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 420" role="img" aria-label="Drako Procesando">
+
+<g fill="none" stroke="#FF7417" stroke-width="15" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M58 274 L91 74 L194 169 L256 169 L318 169 L421 74 L454 274"/>
+  <path d="M58 274 L132 342 L174 365 M454 274 L380 342 L338 365"/>
+</g>
+
+<g fill="#FF7417"><path d="M108 260 L205 282 L163 318 Q137 305 108 260Z"/><path d="M307 260 L404 282 L363 318 Q337 305 307 260Z"/></g><path d="M322 338 V365 M356 338 V365 M390 338 V365" stroke="#FF7417" stroke-width="11" stroke-linecap="round"/>
+</svg>

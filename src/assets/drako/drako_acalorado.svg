@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 420" role="img" aria-label="Drako Acalorado">
+
+<g fill="none" stroke="#FF7417" stroke-width="15" stroke-linecap="square" stroke-linejoin="miter">
+  <path d="M58 274 L91 74 L194 169 L256 169 L318 169 L421 74 L454 274"/>
+  <path d="M58 274 L132 342 L174 365 M454 274 L380 342 L338 365"/>
+</g>
+
+<g fill="#FF7417"><path d="M108 260 L205 280 L165 319 Q137 306 108 260Z"/><path d="M404 260 L307 280 L347 319 Q375 306 404 260Z"/></g><path d="M374 210 C346 251 351 272 374 272 C397 272 402 251 374 210Z" fill="none" stroke="#FF7417" stroke-width="12"/>
+</svg>
