@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
+import { DrakoFace } from "@/components/DrakoFace";
 import { useConfirm, useToast } from "@/components/Overlays";
 import { Button, IconButton, PageSpinner, Spinner } from "@/components/ui";
 import {
@@ -280,7 +281,7 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
         {messages.length === 0 ? (
           <div className="chat-empty">
             <div className="chat-empty-emblem">
-              <Icon name="logo" size={30} strokeWidth={1.6} />
+              <DrakoFace mood="happy" size={72} alt="" />
             </div>
             <h2 className="chat-empty-title">{greeting()}, soy Drako.</h2>
             <p className="chat-empty-text">
@@ -309,7 +310,7 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
               <article key={message.id} className={`message message-${message.role}`}>
                 {message.role === "assistant" ? (
                   <div className="message-avatar" aria-hidden="true">
-                    <Icon name="logo" size={14} strokeWidth={1.8} />
+                    <DrakoFace mood="neutral" size={22} alt="" />
                   </div>
                 ) : null}
                 <div className="message-column">
@@ -344,7 +345,7 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
             {sending ? (
               <article className="message message-assistant">
                 <div className="message-avatar" aria-hidden="true">
-                  <Icon name="logo" size={14} strokeWidth={1.8} />
+                  <DrakoFace mood="thinking" size={22} alt="" />
                 </div>
                 <div className="message-column">
                   <div className="message-meta">

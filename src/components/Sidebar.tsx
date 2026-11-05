@@ -1,4 +1,5 @@
 import { Icon } from "@/components/Icon";
+import { DrakoFace } from "@/components/DrakoFace";
 import { NAV_GROUPS, NAV_ITEMS, type ViewId } from "@/app/navigation";
 import { isDesktop } from "@/lib/bridge";
 
@@ -15,7 +16,7 @@ export function Sidebar({
     <nav className="sidebar" aria-label="Navegación principal">
       <div className="brand">
         <div className="brand-emblem" aria-hidden="true">
-          <Icon name="logo" size={19} strokeWidth={1.8} />
+          <DrakoFace mood="neutral" size={36} alt="" />
         </div>
         <div className="brand-text">
           <span className="brand-name">Drako</span>

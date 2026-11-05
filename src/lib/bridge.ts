@@ -225,6 +225,23 @@ export async function closeWindow(): Promise<void> {
   await getCurrentWindow().close();
 }
 
+/* ------------------------------------------------------------------ */
+/* Isla                                                               */
+/* ------------------------------------------------------------------ */
+
+export const islandApi = {
+  /** Clic en la isla: restaura y enfoca la ventana principal. */
+  async restoreMain(): Promise<void> {
+    if (!isDesktop) return;
+    await call<void>("island_restore_main");
+  },
+  /** Salida completa: cierra isla y ventana principal y termina el proceso. */
+  async exit(): Promise<void> {
+    if (!isDesktop) return;
+    await call<void>("app_exit");
+  },
+};
+
 /* ================================================================== */
 /* Backend de navegador (solo desarrollo de UI)                        */
 /* ================================================================== */

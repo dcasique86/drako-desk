@@ -30,7 +30,7 @@
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' asset: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; script-src 'self'",
-      "capabilities": ["default"]
+      "capabilities": ["default", "island"]
     }
   },
   "bundle": {

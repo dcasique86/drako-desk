@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
+import { DrakoFace } from "@/components/DrakoFace";
 import {
   closeWindow,
   isDesktop,
@@ -35,7 +36,7 @@ export function TitleBar() {
     <header className="titlebar" data-maximized={maximized}>
       <div className="titlebar-drag" data-tauri-drag-region>
         <span className="titlebar-mark" aria-hidden="true">
-          <Icon name="logo" size={11} strokeWidth={2} />
+          <DrakoFace mood="neutral" size={23} alt="" />
         </span>
         <span className="titlebar-title">Drako Desk</span>
         <span className="titlebar-mode" data-mode={isDesktop ? "desktop" : "browser"}>

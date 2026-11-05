@@ -155,19 +155,22 @@
 }
 
 .chat-empty-emblem {
-  width: 62px;
-  height: 62px;
-  border-radius: 20px;
+  width: 88px;
+  height: 88px;
+  border-radius: 26px;
   display: grid;
   place-items: center;
-  color: #2a0e04;
   background:
-    radial-gradient(120% 120% at 30% 8%, rgba(255, 214, 180, 0.7), transparent 58%),
-    linear-gradient(150deg, var(--accent), var(--accent-deep));
+    radial-gradient(120% 120% at 30% 6%, rgba(255, 122, 69, 0.28), transparent 62%),
+    linear-gradient(160deg, #1c1c24, #101015);
   box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.1) inset,
-    0 18px 50px -22px var(--accent);
+    0 0 0 1px rgba(255, 122, 69, 0.26) inset,
+    0 18px 50px -24px var(--accent);
   margin-bottom: var(--sp-5);
+}
+
+.chat-empty-emblem .drako-face {
+  filter: drop-shadow(0 4px 14px rgba(255, 122, 69, 0.3));
 }
 
 .chat-empty-title {
@@ -235,16 +238,19 @@
 }
 
 .message-avatar {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 9px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  color: #2a0e04;
-  background: linear-gradient(150deg, var(--accent-soft), var(--accent-deep));
+  background:
+    radial-gradient(120% 120% at 30% 6%, rgba(255, 122, 69, 0.26), transparent 62%),
+    linear-gradient(160deg, #1c1c24, #101015);
   margin-top: 20px;
-  box-shadow: 0 6px 16px -10px var(--accent);
+  box-shadow:
+    0 0 0 1px rgba(255, 122, 69, 0.24) inset,
+    0 6px 16px -10px var(--accent);
 }
 
 .message-column {

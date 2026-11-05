@@ -2,6 +2,7 @@ mod ai;
 mod commands;
 mod db;
 mod error;
+mod island;
 mod models;
 mod state;
 
@@ -30,7 +31,30 @@ pub fn run() {
                 data_dir.to_string_lossy().to_string(),
             ));
 
+            // La isla se crea después de la ventana principal (declarada en
+            // tauri.conf.json) y comparte este mismo proceso, estado y SQLite.
+            island::create(app.handle())?;
+
+            // Mostrar la isla no debe robar el foco al arrancar.
+            if let Some(main) = app.get_webview_window(island::MAIN_LABEL) {
+                let _ = main.set_focus();
+            }
+
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Cerrar (X) oculta en vez de destruir. La salida real pasa por
+            // `app_exit`, que marca `EXITING` y termina el proceso.
+            if island::is_exiting() {
+                return;
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let label = window.label();
+                if label == island::MAIN_LABEL || label == island::LABEL {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::tasks::tasks_list,
@@ -69,6 +93,10 @@ pub fn run() {
             commands::pc::pc_roots,
             commands::pc::pc_list_dir,
             commands::pc::pc_open_path,
+            commands::island::island_show,
+            commands::island::island_hide,
+            commands::island::island_restore_main,
+            commands::island::app_exit,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Drako Desk");

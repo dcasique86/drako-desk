@@ -30,5 +30,13 @@ export default defineConfig({
     target: "chrome110",
     minify: process.env.TAURI_ENV_DEBUG ? false : "esbuild",
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
+    rollupOptions: {
+      // Dos ventanas, dos entradas. `index.html` es la app completa;
+      // `island.html` solo carga la isla (sin duplicar la app).
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        island: fileURLToPath(new URL("./island.html", import.meta.url)),
+      },
+    },
   },
 });
