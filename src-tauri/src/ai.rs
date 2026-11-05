@@ -75,6 +75,22 @@ pub struct CompletionRequest {
     pub user_message: String,
 }
 
+/// Extrae el mensaje legible de un cuerpo de error.
+/// Algunos proveedores (Gemini) envuelven el objeto `error` en un array,
+/// así que se acepta tanto `{"error": …}` como `[{"error": …}]`.
+fn error_detail(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|value| {
+            let root = value.get(0).unwrap_or(&value);
+            root.get("error")
+                .and_then(|error| error.get("message"))
+                .and_then(|message| message.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| body.chars().take(300).collect())
+}
+
 /// Llamada real al endpoint compatible con OpenAI Chat Completions.
 /// No hay respuestas de relleno: si el proveedor falla, el error se propaga.
 pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
@@ -130,16 +146,7 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
     let body = response.text().await.unwrap_or_default();
 
     if !status.is_success() {
-        let detail = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("error")
-                    .and_then(|error| error.get("message"))
-                    .and_then(|message| message.as_str())
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| body.chars().take(300).collect());
+        let detail = error_detail(&body);
 
         let code = match status.as_u16() {
             401 | 403 => "INVALID_API_KEY",
@@ -173,4 +180,26 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
     }
 
     Ok(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::error_detail;
+
+    #[test]
+    fn lee_el_error_envuelto_en_array() {
+        let body = r#"[{"error":{"code":503,"message":"modelo saturado","status":"UNAVAILABLE"}}]"#;
+        assert_eq!(error_detail(body), "modelo saturado");
+    }
+
+    #[test]
+    fn lee_el_error_en_objeto_plano() {
+        let body = r#"{"error":{"code":400,"message":"Please pass a valid API key"}}"#;
+        assert_eq!(error_detail(body), "Please pass a valid API key");
+    }
+
+    #[test]
+    fn conserva_el_texto_si_no_es_json() {
+        assert_eq!(error_detail("texto plano del servidor"), "texto plano del servidor");
+    }
 }
