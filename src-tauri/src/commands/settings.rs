@@ -1,20 +1,23 @@
 use std::collections::HashMap;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::ai;
 use crate::db;
 use crate::error::AppError;
+use crate::island;
 use crate::models::{AiConfig, AiConfigInput};
 use crate::state::AppState;
 
 const ALLOWED_PROVIDERS: [&str; 3] = ["openai", "compatible", "none"];
-const EDITABLE_KEYS: [&str; 5] = [
+const EDITABLE_KEYS: [&str; 7] = [
     "ai.provider",
     "ai.model",
     "ai.baseUrl",
     "ui.density",
     "app.onboarding",
+    "island.enabled",
+    "app.closeBehavior",
 ];
 
 #[tauri::command]
@@ -35,6 +38,7 @@ pub fn settings_get_all(state: State<'_, AppState>) -> Result<HashMap<String, St
 
 #[tauri::command]
 pub fn settings_set(
+    app: AppHandle,
     state: State<'_, AppState>,
     key: String,
     value: String,
@@ -45,9 +49,35 @@ pub fn settings_set(
     if key == "ui.density" && value != "comfortable" && value != "compact" {
         return Err(AppError::invalid("Densidad no válida."));
     }
+    if key == "island.enabled" && value != "0" && value != "1" {
+        return Err(AppError::invalid("Valor no válido para la isla."));
+    }
+    if key == "app.closeBehavior" && value != "keep-island" && value != "exit" {
+        return Err(AppError::invalid("Comportamiento de cierre no válido."));
+    }
 
-    let conn = state.conn()?;
-    db::set_setting(&conn, &key, &value)?;
+    {
+        let conn = state.conn()?;
+        db::set_setting(&conn, &key, &value)?;
+    }
+
+    // Efectos inmediatos: no hace falta reiniciar la app.
+    match key.as_str() {
+        "island.enabled" => {
+            let enabled = value == "1";
+            island::set_island_enabled(enabled);
+            if let Some(window) = app.get_webview_window(island::LABEL) {
+                if enabled {
+                    let _ = window.show();
+                } else {
+                    let _ = window.hide();
+                }
+            }
+        }
+        "app.closeBehavior" => island::set_exit_on_close(value == "exit"),
+        _ => {}
+    }
+
     Ok(())
 }
 

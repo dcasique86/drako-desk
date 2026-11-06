@@ -4,10 +4,10 @@ Asistente personal de escritorio para Windows. Aplicación nativa (Tauri 2 + Rus
 interfaz React/TypeScript con CSS propio y almacenamiento local en SQLite.
 
 > **Estado:** versión inicial funcional (0.1.0). La interfaz, la navegación, las
-> tareas, los hábitos, el enfoque, la memoria y los permisos funcionan sobre una
-> base de datos local real. La IA, el correo y la voz tienen la arquitectura
-> preparada pero **no** están operativos todavía: la app no simula respuestas ni
-> datos falsos.
+> tareas, los hábitos, el enfoque, la memoria, los permisos y **Drako Island**
+> funcionan sobre una base de datos local real. La IA, el correo y la voz tienen
+> la arquitectura preparada pero **no** están operativos todavía: la app no
+> simula respuestas ni datos falsos.
 
 ## Requisitos del equipo
 
@@ -43,24 +43,26 @@ src/                      Frontend React (una sola fuente de verdad por vista)
 ├─ app/                   Shell, navegación y enrutado por estado
 ├─ components/            Iconos, primitivas de UI, overlays (toast/confirm/modal)
 ├─ features/              chat · tasks · habits · focus · mail · pc · settings
+├─ island/                Drako Island: píldora compacta + tarjetas de aviso
 ├─ lib/
 │  ├─ bridge.ts           Único punto de entrada al backend (invoke tipado)
 │  ├─ types.ts            Contratos espejo de los structs de Rust
 │  ├─ permissions.ts      Catálogo de permisos granulares
 │  └─ time.ts             Fechas locales, rachas, formato
-└─ styles/                tokens.css · base.css · shell.css · components.css · views.css
+└─ styles/                tokens.css · base.css · shell.css · components.css · views.css · island.css
 
 src-tauri/
 ├─ src/
-│  ├─ lib.rs              Builder, plugins, estado compartido
-│  ├─ commands/           Un módulo por dominio (tasks, habits, focus, chat, …)
+│  ├─ lib.rs              Builder, plugins, estado compartido y ciclo de vida
+│  ├─ commands/           Un módulo por dominio (tasks, habits, focus, chat, island, …)
 │  ├─ db.rs               Conexión SQLite, migraciones versionadas, ajustes
 │  ├─ ai.rs               Proveedor OpenAI-compatible + Administrador de credenciales
+│  ├─ island.rs           Segunda ventana: geometría, región Win32 y avisos
 │  ├─ models.rs           Structs serde (camelCase para el frontend)
 │  ├─ error.rs            AppError con código estable para la UI
 │  └─ state.rs            AppState (conexión + rutas)
 ├─ capabilities/          Permisos de ventana y plugins
-└─ tauri.conf.json        Ventana sin marco, CSP, bundle NSIS
+└─ tauri.conf.json        Ventanas, CSP y bundle NSIS
 ```
 
 ### Principios
@@ -87,7 +89,8 @@ src-tauri/
 | Memoria local: notas añadidas y borradas por el usuario | ✅ |
 | Permisos granulares con confirmación | ✅ |
 | Mi PC: información del sistema y explorador de carpetas permitidas | ✅ |
-| Inicio automático con Windows (`tauri-plugin-autostart`) | ✅ (solo build nativa) |
+| Drako Island: segunda ventana con la mascota, avisos y ajustes propios | ✅ |
+| Inicio automático con Windows (`tauri-plugin-autostart`) | ✅ (solo build nativa; al arrancar muestra solo la isla) |
 | Chat con IA en la nube (OpenAI-compatible) | ⚠️ Implementado en Rust; requiere clave propia y no se ha podido probar sin ella |
 | Clave de API en Credential Manager | ✅ (código) / requiere build nativa para probarse |
 | Correo (IMAP/SMTP o Graph) | ❌ Fase 2 (interfaz y decisiones documentadas) |
@@ -116,10 +119,14 @@ Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 12 pruebas (rachas, normalización de rutas, esquema y permisos).
+- `cargo test --lib`: 26 pruebas (rachas, avisos de tareas y hábitos, geometría y
+  sesión de arranque de la isla, texto de avisos de IA, rutas, esquema y permisos).
 - `cargo clippy -- -D warnings` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
+- Drako Island: píldora 180×64 y tarjeta 560×170 recortadas de verdad en Windows
+  (región Win32), siempre encima, sin foco, avisos una vez al día y bienvenida una
+  vez por sesión de Windows.
 - Inicio con Windows: alta y baja verificadas en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - Chat sin clave: muestra un aviso honesto y no inventa respuestas.
 

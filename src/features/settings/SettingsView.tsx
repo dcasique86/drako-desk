@@ -43,6 +43,8 @@ const PROVIDERS = [
 ];
 
 const DENSITY_KEY = "ui.density";
+const ISLAND_KEY = "island.enabled";
+const CLOSE_BEHAVIOR_KEY = "app.closeBehavior";
 
 export function SettingsView() {
   const [tab, setTab] = useState<Tab>("general");
@@ -123,6 +125,40 @@ export function SettingsView() {
   const changeDensity = async (value: string) => {
     setSettings((current) => ({ ...current, [DENSITY_KEY]: value }));
     await settingsApi.set(DENSITY_KEY, value);
+  };
+
+  const islandEnabled = (settings[ISLAND_KEY] ?? "1") !== "0";
+  const exitOnClose = (settings[CLOSE_BEHAVIOR_KEY] ?? "keep-island") === "exit";
+
+  const toggleIsland = async (enabled: boolean) => {
+    const previous = settings[ISLAND_KEY] ?? "1";
+    const value = enabled ? "1" : "0";
+    setSettings((current) => ({ ...current, [ISLAND_KEY]: value }));
+    try {
+      await settingsApi.set(ISLAND_KEY, value);
+      toast.push(enabled ? "Drako Island activada" : "Drako Island oculta", "success");
+    } catch (err) {
+      setSettings((current) => ({ ...current, [ISLAND_KEY]: previous }));
+      toast.push(err instanceof AppError ? err.message : "No se pudo cambiar la isla", "danger");
+    }
+  };
+
+  const changeCloseBehavior = async (exit: boolean) => {
+    const previous = settings[CLOSE_BEHAVIOR_KEY] ?? "keep-island";
+    const value = exit ? "exit" : "keep-island";
+    setSettings((current) => ({ ...current, [CLOSE_BEHAVIOR_KEY]: value }));
+    try {
+      await settingsApi.set(CLOSE_BEHAVIOR_KEY, value);
+      toast.push(
+        exit
+          ? "Cerrar la ventana también cierra Drako"
+          : "La isla seguirá activa al cerrar la ventana",
+        "success",
+      );
+    } catch (err) {
+      setSettings((current) => ({ ...current, [CLOSE_BEHAVIOR_KEY]: previous }));
+      toast.push(err instanceof AppError ? err.message : "No se pudo cambiar el cierre", "danger");
+    }
   };
 
   const toggleAutostart = async (enabled: boolean) => {
@@ -295,12 +331,27 @@ export function SettingsView() {
                     label="Iniciar con Windows"
                     description={
                       autostartSupported
-                        ? "Abre Drako automáticamente al encender el equipo. Puedes desactivarlo cuando quieras."
+                        ? "Al encender el equipo aparece solo Drako Island. La ventana principal se abre cuando la pides."
                         : "Solo disponible en la aplicación de escritorio instalada."
                     }
                     checked={autostart}
                     disabled={!autostartSupported}
                     onChange={(checked) => void toggleAutostart(checked)}
+                  />
+                </Section>
+
+                <Section title="Isla" description="La mascota que vive sobre el escritorio.">
+                  <Switch
+                    label="Mostrar Drako Island"
+                    description="Una píldora siempre encima con Drako dentro. Un clic abre la ventana principal."
+                    checked={islandEnabled}
+                    onChange={(checked) => void toggleIsland(checked)}
+                  />
+                  <Switch
+                    label="Cerrar también la isla"
+                    description="Si lo desactivas, cerrar la ventana principal deja la isla viva y puedes volver desde ella."
+                    checked={exitOnClose}
+                    onChange={(checked) => void changeCloseBehavior(checked)}
                   />
                 </Section>
 

@@ -158,3 +158,16 @@ export interface RuntimeSummary {
   dbPath: string;
   dataDir: string;
 }
+
+/** Aviso que Drako Island muestra sobre la ventana compacta. */
+export interface IslandNotice {
+  id: string;
+  kind: "welcome" | "tasks" | "habits" | "ai" | string;
+  title: string;
+  body: string;
+  /** Expresión de Drako; `DrakoMood` en la UI, cadena en el contrato. */
+  mood: string;
+  primaryLabel: string;
+}
+
+export type IslandMode = "compact" | "notice" | "expanded";

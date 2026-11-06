@@ -1,10 +1,11 @@
 use chrono::Local;
 use rusqlite::{params, OptionalExtension};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::ai;
 use crate::db;
 use crate::error::AppError;
+use crate::island::{self, IslandNotice};
 use crate::models::{ChatMessage, ChatSendResult, Conversation};
 use crate::state::AppState;
 
@@ -198,7 +199,60 @@ fn system_prompt(memories: &[String]) -> String {
 
 #[tauri::command]
 pub async fn chat_send(
+    app: AppHandle,
     state: State<'_, AppState>,
+    conversation_id: String,
+    content: String,
+) -> Result<ChatSendResult, AppError> {
+    let outcome = chat_send_inner(state.inner(), conversation_id, content).await;
+
+    // La isla solo avisa de lo que requiere atención: un fallo real o una
+    // respuesta que llega con la ventana principal oculta. Nunca cada mensaje.
+    match &outcome {
+        Ok(_) if island::main_needs_attention(&app) => {
+            island::emit_notice(
+                &app,
+                &IslandNotice {
+                    id: db::new_id(),
+                    kind: "ai".to_string(),
+                    title: "Respuesta lista".to_string(),
+                    body: "Abrí Drako para leerla.".to_string(),
+                    mood: "happy".to_string(),
+                    primary_label: "Leer".to_string(),
+                },
+            );
+        }
+        Err(err) if err.code != "INVALID" => {
+            island::emit_notice(
+                &app,
+                &IslandNotice {
+                    id: db::new_id(),
+                    kind: "ai".to_string(),
+                    title: "No pude responder".to_string(),
+                    body: short(&err.message, 140),
+                    mood: "alert".to_string(),
+                    primary_label: "Ver detalle".to_string(),
+                },
+            );
+        }
+        _ => {}
+    }
+
+    outcome
+}
+
+/// Recorta un texto para que quepa en un aviso de una línea.
+fn short(text: &str, max: usize) -> String {
+    let cleaned = text.replace(['\n', '\r'], " ");
+    if cleaned.chars().count() <= max {
+        return cleaned;
+    }
+    let trimmed: String = cleaned.chars().take(max.saturating_sub(1)).collect();
+    format!("{trimmed}…")
+}
+
+async fn chat_send_inner(
+    state: &AppState,
     conversation_id: String,
     content: String,
 ) -> Result<ChatSendResult, AppError> {
@@ -296,4 +350,27 @@ pub async fn chat_send(
         user_message,
         assistant_message,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short;
+
+    #[test]
+    fn limpia_saltos_de_linea() {
+        assert_eq!(short("hola\nmundo\r\n", 40), "hola mundo  ");
+    }
+
+    #[test]
+    fn recorta_y_agrega_elipsis() {
+        let text = "a".repeat(200);
+        let result = short(&text, 10);
+        assert_eq!(result.chars().count(), 10);
+        assert!(result.ends_with('…'));
+    }
+
+    #[test]
+    fn deja_intacto_lo_que_cabe() {
+        assert_eq!(short("respuesta corta", 140), "respuesta corta");
+    }
 }

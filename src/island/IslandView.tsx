@@ -1,6 +1,22 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { DrakoFace, DRAKO_MOODS, type DrakoMood } from "@/components/DrakoFace";
+import { Icon } from "@/components/Icon";
 import { islandApi } from "@/lib/bridge";
+import type { IslandNotice } from "@/lib/types";
+
+/** La bienvenida se va sola; el resto de avisos aguanta un poco más. */
+const WELCOME_MS = 8000;
+const NOTICE_MS = 10000;
+/** Respiro entre un aviso y el siguiente de la cola. */
+const CHAIN_DELAY_MS = 1200;
+
+const KICKER: Record<string, string> = {
+  welcome: "Bienvenida",
+  tasks: "Tareas",
+  habits: "Hábitos",
+  ai: "Drako",
+};
 
 /**
  * Lee la expresión de `?mood=` (útil para previsualizar las 12 sin tocar
@@ -8,20 +24,105 @@ import { islandApi } from "@/lib/bridge";
  */
 function readMood(): DrakoMood {
   if (typeof window === "undefined") return "neutral";
-  const value = new URLSearchParams(window.location.search).get("mood");
+  return resolveMood(new URLSearchParams(window.location.search).get("mood") ?? "");
+}
+
+function resolveMood(value: string): DrakoMood {
   return DRAKO_MOODS.includes(value as DrakoMood) ? (value as DrakoMood) : "neutral";
 }
 
 /**
- * Isla compacta. Muestra la mascota aprobada y demuestra la ventana,
- * la IPC y el ciclo de vida.
+ * Drako Island.
  *
- * - Clic: restaura la ventana principal.
- * - Mayús + clic: sale por completo (provisional hasta que la Fase 4
- *   conecte el ajuste de cierre con una opción visible).
+ * - Compacta: la píldora con la mascota. Clic abre Drako Desk; Mayús+clic
+ *   sale por completo (provisional hasta la Fase 4).
+ * - Aviso: tarjeta 560×170 con bienvenida, tareas, hábitos o el resultado
+ *   de una operación de IA. Se cierra sola o con «Ahora no».
  */
 export function IslandView() {
-  const mood = readMood();
+  const [notice, setNotice] = useState<IslandNotice | null>(null);
+  const noticeRef = useRef<IslandNotice | null>(null);
+  const timerRef = useRef<number | undefined>(undefined);
+  const presentRef = useRef<((next: IslandNotice) => void) | null>(null);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    }
+  }, []);
+
+  const closeNotice = useCallback(
+    async (chain: boolean) => {
+      clearTimer();
+      noticeRef.current = null;
+      await islandApi.setMode("compact");
+      setNotice(null);
+
+      if (!chain) return;
+
+      // Al terminar, la isla pregunta si queda algo más. Así la bienvenida
+      // no tapa las tareas pendientes, pero tampoco se atropellan.
+      timerRef.current = window.setTimeout(async () => {
+        const next = await islandApi.nextNotice();
+        if (next && !noticeRef.current) presentRef.current?.(next);
+      }, CHAIN_DELAY_MS);
+    },
+    [clearTimer],
+  );
+
+  const present = useCallback(
+    (next: IslandNotice) => {
+      clearTimer();
+      noticeRef.current = next;
+      setNotice(next);
+      void islandApi.setMode("notice");
+      void islandApi.show();
+      timerRef.current = window.setTimeout(
+        () => {
+          void closeNotice(true);
+        },
+        next.kind === "welcome" ? WELCOME_MS : NOTICE_MS,
+      );
+    },
+    [clearTimer, closeNotice],
+  );
+
+  useEffect(() => {
+    presentRef.current = present;
+  }, [present]);
+
+  const openMain = useCallback(async () => {
+    await closeNotice(false);
+    await islandApi.restoreMain();
+  }, [closeNotice]);
+
+  // Cola de avisos: primero lo que ya estaba pendiente al arrancar y,
+  // después, lo que llegue por eventos (por ejemplo, la IA).
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    (async () => {
+      const off = await islandApi.onNotice((next) => {
+        if (!disposed) present(next);
+      });
+      if (disposed) {
+        off();
+        return;
+      }
+      unlisten = off;
+
+      const first = await islandApi.nextNotice();
+      if (!disposed && first) present(first);
+    })();
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+      clearTimer();
+    };
+  }, [present, clearTimer]);
 
   const activate = (event: MouseEvent<HTMLElement>) => {
     if (event.shiftKey) {
@@ -32,34 +133,92 @@ export function IslandView() {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Enter" || event.key === " ") {
+    // Enter y Espacio dentro de un botón deben activar ese botón, no abrir
+    // la ventana principal desde la raíz.
+    const onButton = (event.target as HTMLElement).closest("button") !== null;
+    if (noticeRef.current) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        void closeNotice(true);
+      } else if (!onButton && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        void openMain();
+      }
+      return;
+    }
+    if (!onButton && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       void islandApi.restoreMain();
     }
   };
 
+  const mood = notice ? resolveMood(notice.mood) : readMood();
+
   return (
     <main
       className="island"
-      data-state="compact"
-      role="button"
+      data-state={notice ? "notice" : "compact"}
+      role={notice ? "dialog" : "button"}
+      aria-live={notice ? "polite" : undefined}
+      aria-label={
+        notice
+          ? `${notice.title}. ${notice.body}`
+          : "Drako Island. Abrir Drako Desk."
+      }
       tabIndex={0}
-      aria-label="Drako Island. Abrir Drako Desk."
-      title="Abrir Drako Desk · Mayús+clic para salir de Drako"
-      onClick={activate}
+      title={notice ? undefined : "Abrir Drako Desk · Mayús+clic para salir de Drako"}
+      onClick={notice ? undefined : activate}
       onKeyDown={onKeyDown}
     >
-      <span className="island-face">
-        <DrakoFace mood={mood} size={58} />
-      </span>
+      {notice ? (
+        <>
+          <span className="island-face island-face-lg">
+            <DrakoFace mood={mood} size={104} />
+          </span>
 
-      <span className="island-copy">
-        <span className="island-name">Drako</span>
-        <span className="island-status">
-          <span className="island-dot" aria-hidden="true" />
-          Listo
-        </span>
-      </span>
+          <div className="island-notice">
+            <span className="island-kicker">{KICKER[notice.kind] ?? "Drako"}</span>
+            <h1 className="island-title">{notice.title}</h1>
+            <p className="island-body">{notice.body}</p>
+
+            <div className="island-actions">
+              <button
+                type="button"
+                className="island-action island-action-primary"
+                onClick={() => void openMain()}
+              >
+                {notice.primaryLabel}
+              </button>
+              <button type="button" className="island-action" onClick={() => void closeNotice(true)}>
+                Ahora no
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="island-close"
+            aria-label="Cerrar aviso"
+            onClick={() => void closeNotice(true)}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="island-face">
+            <DrakoFace mood={mood} size={58} />
+          </span>
+
+          <span className="island-copy">
+            <span className="island-name">Drako</span>
+            <span className="island-status">
+              <span className="island-dot" aria-hidden="true" />
+              Listo
+            </span>
+          </span>
+        </>
+      )}
     </main>
   );
 }

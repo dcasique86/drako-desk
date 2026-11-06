@@ -129,12 +129,14 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
 fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
     let now = now_iso();
 
-    let defaults: [(&str, &str); 5] = [
+    let defaults: [(&str, &str); 7] = [
         ("ai.provider", "none"),
         ("ai.baseUrl", DEFAULT_AI_BASE_URL),
         ("ai.model", DEFAULT_AI_MODEL),
         ("ui.density", "comfortable"),
         ("app.onboarding", "1"),
+        ("island.enabled", "1"),
+        ("app.closeBehavior", "keep-island"),
     ];
 
     for (key, value) in defaults {

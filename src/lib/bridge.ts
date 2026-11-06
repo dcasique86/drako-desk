@@ -20,6 +20,8 @@ import type {
   FocusStats,
   Habit,
   HabitWithLogs,
+  IslandMode,
+  IslandNotice,
   Memory,
   NewTask,
   PermissionKey,
@@ -239,6 +241,27 @@ export const islandApi = {
   async exit(): Promise<void> {
     if (!isDesktop) return;
     await call<void>("app_exit");
+  },
+  /** Muestra la isla si está habilitada en Ajustes. */
+  async show(): Promise<void> {
+    if (!isDesktop) return;
+    await call<void>("island_show");
+  },
+  /** Cambia el tamaño/estado: compacta, aviso o expandida. */
+  async setMode(mode: IslandMode): Promise<void> {
+    if (!isDesktop) return;
+    await call<void>("island_set_mode", { mode });
+  },
+  /** Siguiente aviso pendiente (bienvenida, tareas, hábitos). */
+  async nextNotice(): Promise<IslandNotice | null> {
+    if (!isDesktop) return null;
+    return call<IslandNotice | null>("island_next_notice");
+  },
+  /** Avisos que llegan mientras la isla ya está abierta (por ejemplo, IA). */
+  async onNotice(handler: (notice: IslandNotice) => void): Promise<() => void> {
+    if (!isDesktop) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<IslandNotice>("island://notify", (event) => handler(event.payload));
   },
 };
 
@@ -520,6 +543,12 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       d.settings[String(args.key)] = String(args.value);
       persist();
       return as(undefined);
+    case "island_show":
+    case "island_hide":
+    case "island_set_mode":
+      return as(undefined);
+    case "island_next_notice":
+      return as(null);
     case "ai_config_get":
       return as({
         provider: d.settings["ai.provider"] ?? "none",

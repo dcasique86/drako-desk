@@ -8,8 +8,14 @@ mod state;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
+#[cfg(not(debug_assertions))]
+use tauri_plugin_autostart::ManagerExt;
 
 use state::AppState;
+
+/// Argumento con el que el plugin de inicio automático abre la app. En ese
+/// caso solo aparece la isla, nunca la ventana principal.
+const AUTOSTART_ARG: &str = "--autostart";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -17,7 +23,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![AUTOSTART_ARG]),
         ))
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -25,6 +31,28 @@ pub fn run() {
             let db_path = data_dir.join("drako.db");
 
             let conn = db::open(&db_path)?;
+
+            // Preferencias que condicionan el arranque. Se leen antes de
+            // mover la conexión al estado compartido.
+            let island_enabled = db::get_setting(&conn, "island.enabled")?
+                .map(|value| value != "0")
+                .unwrap_or(true);
+            let exit_on_close = db::get_setting(&conn, "app.closeBehavior")?
+                .map(|value| value == "exit")
+                .unwrap_or(false);
+            island::set_island_enabled(island_enabled);
+            island::set_exit_on_close(exit_on_close);
+
+            // Inicio automático activado de fábrica. Solo se intenta una vez
+            // y en la app instalada: en desarrollo registraría el binario de
+            // `target/debug` en el arranque de Windows.
+            #[cfg(not(debug_assertions))]
+            if db::get_setting(&conn, "app.autostart.initialized")?.is_none() {
+                if app.autolaunch().enable().is_ok() {
+                    db::set_setting(&conn, "app.autostart.initialized", "1")?;
+                }
+            }
+
             app.manage(AppState::new(
                 conn,
                 db_path.to_string_lossy().to_string(),
@@ -33,11 +61,19 @@ pub fn run() {
 
             // La isla se crea después de la ventana principal (declarada en
             // tauri.conf.json) y comparte este mismo proceso, estado y SQLite.
-            island::create(app.handle())?;
+            island::create(app.handle(), island_enabled)?;
 
-            // Mostrar la isla no debe robar el foco al arrancar.
+            // Al arrancar con Windows solo debe verse la isla. En un arranque
+            // normal se muestra la principal y se le da el foco.
+            let launched_at_startup = std::env::args().any(|arg| arg == AUTOSTART_ARG);
             if let Some(main) = app.get_webview_window(island::MAIN_LABEL) {
-                let _ = main.set_focus();
+                // Sin isla, un arranque oculto dejaría la app inaccesible.
+                if launched_at_startup && island_enabled {
+                    let _ = main.hide();
+                } else {
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                }
             }
 
             Ok(())
@@ -50,7 +86,16 @@ pub fn run() {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label();
-                if label == island::MAIN_LABEL || label == island::LABEL {
+                if label == island::MAIN_LABEL {
+                    api.prevent_close();
+                    // `app.closeBehavior`: mantener la isla viva o salir.
+                    if island::exit_on_close() {
+                        island::mark_exiting();
+                        window.app_handle().exit(0);
+                    } else {
+                        let _ = window.hide();
+                    }
+                } else if label == island::LABEL {
                     api.prevent_close();
                     let _ = window.hide();
                 }
@@ -95,6 +140,8 @@ pub fn run() {
             commands::pc::pc_open_path,
             commands::island::island_show,
             commands::island::island_hide,
+            commands::island::island_set_mode,
+            commands::island::island_next_notice,
             commands::island::island_restore_main,
             commands::island::app_exit,
         ])
