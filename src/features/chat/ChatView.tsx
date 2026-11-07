@@ -7,9 +7,10 @@ import {
   AppError,
   chatApi,
   isDesktop,
+  memoryApi,
   settingsApi,
 } from "@/lib/bridge";
-import type { AiConfig, ChatMessage, Conversation } from "@/lib/types";
+import type { AiConfig, ChatMessage, Conversation, Memory } from "@/lib/types";
 import { formatTime, greeting, relativeTime } from "@/lib/time";
 import type { ViewId } from "@/app/navigation";
 
@@ -19,6 +20,12 @@ const SUGGESTIONS = [
   "Ayúdame a escribir un correo breve y directo.",
   "Explícame algo complejo como si tuviera cinco minutos.",
 ];
+
+const MEMORY_KIND_LABEL: Record<string, string> = {
+  preference: "Preferencia",
+  fact: "Dato",
+  temporary: "Temporal",
+};
 
 export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -30,6 +37,11 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
   const [config, setConfig] = useState<AiConfig | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [candidateGroup, setCandidateGroup] = useState<{
+    conversationId: string;
+    items: Memory[];
+  } | null>(null);
+  const [memoryBusy, setMemoryBusy] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -76,11 +88,84 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Los candidatos de memoria llegan después de la respuesta, cuando la
+  // extracción terminó. Nunca se confirman solos: se muestran aquí.
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void memoryApi
+      .onCandidates((event) => {
+        if (!alive) return;
+        setCandidateGroup((current) => {
+          if (!current || current.conversationId !== event.conversationId) {
+            return { conversationId: event.conversationId, items: event.candidates };
+          }
+          const seen = new Set(current.items.map((item) => item.id));
+          return {
+            conversationId: event.conversationId,
+            items: [
+              ...current.items,
+              ...event.candidates.filter((item) => !seen.has(item.id)),
+            ],
+          };
+        });
+      })
+      .then((off) => {
+        if (alive) unlisten = off;
+        else off();
+      });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, []);
+
   useEffect(() => {
     const node = scrollRef.current;
     if (!node) return;
     node.scrollTo({ top: node.scrollHeight, behavior: messages.length > 0 ? "smooth" : "auto" });
   }, [messages, sending]);
+
+  const removeCandidate = (id: string) => {
+    setCandidateGroup((current) => {
+      if (!current) return current;
+      const items = current.items.filter((item) => item.id !== id);
+      return items.length > 0 ? { ...current, items } : null;
+    });
+  };
+
+  const confirmCandidate = async (memory: Memory) => {
+    if (memoryBusy) return;
+    setMemoryBusy(memory.id);
+    try {
+      await memoryApi.confirm(memory.id);
+      removeCandidate(memory.id);
+      toast.push("Recuerdo guardado", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo guardar el recuerdo",
+        "danger",
+      );
+    } finally {
+      setMemoryBusy(null);
+    }
+  };
+
+  const discardCandidate = async (memory: Memory) => {
+    if (memoryBusy) return;
+    setMemoryBusy(memory.id);
+    try {
+      await memoryApi.discard(memory.id);
+      removeCandidate(memory.id);
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo descartar el recuerdo",
+        "danger",
+      );
+    } finally {
+      setMemoryBusy(null);
+    }
+  };
 
   const autoGrow = () => {
     const node = textareaRef.current;
@@ -147,6 +232,7 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     setMessages([]);
     setDraft("");
     setErrorMessage(null);
+    setCandidateGroup(null);
     setHistoryOpen(false);
     textareaRef.current?.focus();
   };
@@ -198,6 +284,11 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     config && config.provider !== "none" && config.model
       ? config.model
       : "Sin proveedor";
+
+  const visibleCandidates =
+    candidateGroup && candidateGroup.conversationId === activeId
+      ? candidateGroup.items
+      : [];
 
   const setError = (message: string) => setErrorMessage(message);
 
@@ -363,6 +454,63 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
       </div>
 
       <div className="chat-composer-area">
+        {visibleCandidates.length > 0 ? (
+          <div className="memory-suggestions animate-in">
+            <div className="memory-suggestions-head">
+              <span className="memory-suggestions-icon">
+                <Icon name="brain" size={15} />
+              </span>
+              <div className="grow">
+                <strong>¿Quieres que lo recuerde?</strong>
+                <span>
+                  Drako detectó algo útil para próximas conversaciones. Se guarda solo si lo
+                  confirmas.
+                </span>
+              </div>
+              <button
+                type="button"
+                className="memory-suggestions-hide"
+                onClick={() => setCandidateGroup(null)}
+              >
+                Ahora no
+              </button>
+            </div>
+            <ul className="memory-suggestions-list">
+              {visibleCandidates.map((memory) => (
+                <li key={memory.id} className="memory-suggestion">
+                  <div className="memory-suggestion-copy">
+                    <span className="memory-suggestion-kind">
+                      {MEMORY_KIND_LABEL[memory.kind] ?? "Recuerdo"}
+                      {memory.expiresAt ? ` · hasta ${memory.expiresAt}` : ""}
+                    </span>
+                    <p className="selectable">{memory.content}</p>
+                  </div>
+                  <div className="memory-suggestion-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon="check"
+                      loading={memoryBusy === memory.id}
+                      onClick={() => void confirmCandidate(memory)}
+                      disabled={memoryBusy !== null && memoryBusy !== memory.id}
+                    >
+                      Guardar
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void discardCandidate(memory)}
+                      disabled={memoryBusy !== null && memoryBusy !== memory.id}
+                    >
+                      Descartar
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
         {errorMessage ? (
           <div className="inline-alert">
             <Icon name="alert" size={15} />

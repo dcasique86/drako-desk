@@ -4,10 +4,11 @@ Asistente personal de escritorio para Windows. Aplicación nativa (Tauri 2 + Rus
 interfaz React/TypeScript con CSS propio y almacenamiento local en SQLite.
 
 > **Estado:** versión inicial funcional (0.1.0). La interfaz, la navegación, las
-> tareas, los hábitos, el enfoque, la memoria, los permisos y **Drako Island**
-> funcionan sobre una base de datos local real. La IA, el correo y la voz tienen
-> la arquitectura preparada pero **no** están operativos todavía: la app no
-> simula respuestas ni datos falsos.
+> tareas, los hábitos, el enfoque, la actividad, la memoria, los permisos y
+> **Drako Island** funcionan sobre una base de datos local real. La IA está
+> implementada para el chat, las propuestas de tareas y la extracción de memoria,
+> pero requiere una clave propia; el correo y la voz todavía no están operativos.
+> La app nunca simula respuestas ni datos falsos.
 
 ## Requisitos del equipo
 
@@ -42,7 +43,7 @@ capacidades del sistema y la IA están desactivadas a propósito.
 src/                      Frontend React (una sola fuente de verdad por vista)
 ├─ app/                   Shell, navegación y enrutado por estado
 ├─ components/            Iconos, primitivas de UI, overlays (toast/confirm/modal)
-├─ features/              chat · tasks · habits · focus · mail · pc · settings
+├─ features/              chat · tasks · habits · focus · activity · mail · pc · settings
 ├─ island/                Drako Island: píldora compacta + tarjetas de aviso
 ├─ lib/
 │  ├─ bridge.ts           Único punto de entrada al backend (invoke tipado)
@@ -54,13 +55,15 @@ src/                      Frontend React (una sola fuente de verdad por vista)
 src-tauri/
 ├─ src/
 │  ├─ lib.rs              Builder, plugins, estado compartido y ciclo de vida
-│  ├─ commands/           Un módulo por dominio (tasks, habits, focus, chat, island, …)
+│  ├─ commands/           Un módulo por dominio (tasks, actions, activity, memory, chat, island, …)
 │  ├─ db.rs               Conexión SQLite, migraciones versionadas, ajustes
 │  ├─ ai.rs               Proveedor OpenAI-compatible + Administrador de credenciales
+│  ├─ extraction.rs       Prompts y parseo de acciones de tareas y recuerdos
+│  ├─ validation.rs       Validación compartida de fechas, horas y memoria
 │  ├─ island.rs           Segunda ventana: geometría, región Win32 y avisos
 │  ├─ models.rs           Structs serde (camelCase para el frontend)
 │  ├─ error.rs            AppError con código estable para la UI
-│  └─ state.rs            AppState (conexión + rutas)
+│  └─ state.rs            AppState (conexión, propuestas con TTL y límites de extracción)
 ├─ capabilities/          Permisos de ventana y plugins
 └─ tauri.conf.json        Ventanas, CSP y bundle NSIS
 ```
@@ -81,21 +84,45 @@ src-tauri/
 
 | Área | Estado |
 |---|---|
-| Shell, navegación, atajos `Ctrl+1…7` | ✅ |
+| Shell, navegación, atajos `Ctrl+1…8` | ✅ |
 | SQLite local con migraciones + WAL | ✅ |
-| Tareas: crear, completar, filtrar, prioridad, fecha, borrar | ✅ |
+| Tareas: crear, completar, filtrar, prioridad, fecha y hora, borrar | ✅ |
+| Tareas por lenguaje natural: propuestas revisables y confirmación explícita | ⚠️ Implementado; requiere proveedor de IA con clave |
 | Hábitos: crear, marcar días, rachas, objetivo semanal | ✅ |
 | Enfoque: temporizador persistente, sesiones, estadísticas | ✅ |
-| Memoria local: notas añadidas y borradas por el usuario | ✅ |
+| Actividad: tareas, hábitos y enfoque reales en 7/30/90 días | ✅ |
+| Memoria local: preferencias, datos y recuerdos temporales editables | ✅ |
+| Extracción de memoria desde el chat con revisión y límites | ⚠️ Implementado; requiere proveedor de IA con clave |
 | Permisos granulares con confirmación | ✅ |
 | Mi PC: información del sistema y explorador de carpetas permitidas | ✅ |
-| Drako Island: segunda ventana con la mascota, avisos y ajustes propios | ✅ |
+| Drako Island: píldora, avisos, resumen diario real y navegación a vistas | ✅ |
 | Inicio automático con Windows (`tauri-plugin-autostart`) | ✅ (solo build nativa; al arrancar muestra solo la isla) |
 | Chat con IA en la nube (OpenAI-compatible) | ⚠️ Implementado en Rust; requiere clave propia y no se ha podido probar sin ella |
 | Clave de API en Credential Manager | ✅ (código) / requiere build nativa para probarse |
 | Correo (IMAP/SMTP o Graph) | ❌ Fase 2 (interfaz y decisiones documentadas) |
-| Voz (captura + TTS) | ❌ Fase 3 |
+| Voz (captura + TTS) | ❌ Fase 4 |
 | Iniciar aplicaciones (`pc.launch_apps`) | ❌ El permiso existe; la acción no |
+
+## Memoria y acciones de IA (Fase 3)
+
+- **La IA solo propone.** Las tareas creadas, actualizadas o completadas desde el
+  lenguaje natural aparecen como tarjetas con su fecha completa. Nada se escribe
+  en SQLite hasta pulsar **Confirmar**.
+- **Fechas ambiguas.** Si la confianza de la fecha es baja, la tarjeta muestra el
+  día completo y bloquea la confirmación hasta que el usuario revisa o corrige.
+- **Sin borrado por IA.** Solo existen `task.create`, `task.update` y
+  `task.complete`. Borrar tareas sigue siendo una acción manual.
+- **Propuestas efímeras.** Viven en memoria con un TTL de 10 minutos y se consumen
+  una sola vez. Si la app se reinicia, desaparecen.
+- **Memoria revisable.** Los recuerdos extraídos del chat se guardan como
+  `pending` y se confirman o descartan desde el chat o desde Ajustes. Los
+  temporales exigen fecha de caducidad; los caducados se pueden borrar.
+- **Límites de coste.** La extracción se ejecuta en segundo plano, con timeout de
+  15 s, 40 intentos por hora, 150 al día y un enfriamiento de 15 s por
+  conversación. Cualquier fallo es silencioso y no bloquea el chat.
+- **Resumen diario honesto.** Desde las 08:00 la isla muestra una vez al día las
+  métricas reales de tareas, hábitos y enfoque. Sin datos no inventa números.
+- `actions.without_confirmation` se ignora en esta fase.
 
 ## Seguridad
 
@@ -119,22 +146,34 @@ Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 26 pruebas (rachas, avisos de tareas y hábitos, geometría y
-  sesión de arranque de la isla, texto de avisos de IA, rutas, esquema y permisos).
+- `cargo test --lib`: 43 pruebas (validación de fechas y memoria, parseo de planes
+  y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
+  resumen diario de la isla, rutas, esquema y permisos).
 - `cargo clippy -- -D warnings` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
 - Drako Island: píldora 180×64 y tarjeta 560×170 recortadas de verdad en Windows
-  (región Win32), siempre encima, sin foco, avisos una vez al día y bienvenida una
-  vez por sesión de Windows.
+  (región Win32), siempre encima, sin foco, avisos una vez al día, resumen diario
+  con métricas reales y bienvenida una vez por sesión de Windows. El resumen de
+  Fase 3 se comprobó nativo a 560×170 (texto y una métrica real, sin recorte) y su
+  acción «Ver actividad» abre la ventana principal en esa vista.
 - Inicio con Windows: alta y baja verificadas en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - Chat sin clave: muestra un aviso honesto y no inventa respuestas.
+- Fase 3 en la app nativa, con clave real y la base de datos de uso diario:
+  migración `user_version` 1 → 2 sin pérdida de datos (`nota` → `fact`, índices y
+  columnas nuevas); propuesta de tarea desde lenguaje natural con fecha completa
+  y hora, confirmación y creación real (`source = ai`, `due_date`/`due_time`
+  correctos); extracción de memoria tras la respuesta del chat con dos candidatos,
+  guardado de uno y descarte del otro; borrado de la tarea y del recuerdo de
+  prueba con confirmación, dejando la base en su estado original.
+- Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
+  un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 
 ## Siguientes pasos
 
-1. Probar el chat con una clave real y ajustar el prompt de personalidad.
-2. Extracción automática de recuerdos a partir de conversaciones (con revisión).
-3. Correo: IMAP/SMTP primero, Microsoft Graph después, con OAuth y permiso propio.
-4. Voz: captura del micrófono + STT en la nube + TTS, con indicador claro de escucha.
-5. Registro de auditoría visible para las acciones sobre Windows.
-6. Firmar el instalador y configurar actualizaciones.
+1. Ajustar los prompts con más conversaciones reales y valorar modelos alternativos
+   cuando el proveedor esté saturado.
+2. Correo: IMAP/SMTP primero, Microsoft Graph después, con OAuth y permiso propio.
+3. Voz: captura del micrófono + STT en la nube + TTS, con indicador claro de escucha.
+4. Registro de auditoría visible para las acciones sobre Windows.
+5. Firmar el instalador y configurar actualizaciones.

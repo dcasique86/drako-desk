@@ -122,6 +122,39 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
         )?;
     }
 
+    if version < 2 {
+        conn.execute_batch(
+            r#"
+            BEGIN;
+
+            ALTER TABLE memories ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';
+            ALTER TABLE memories ADD COLUMN source_ref TEXT;
+            ALTER TABLE memories ADD COLUMN status TEXT NOT NULL DEFAULT 'confirmed';
+            ALTER TABLE memories ADD COLUMN confidence REAL;
+            ALTER TABLE memories ADD COLUMN expires_at TEXT;
+            ALTER TABLE memories ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+
+            UPDATE memories SET kind = 'fact'
+            WHERE kind NOT IN ('preference', 'fact', 'temporary');
+            UPDATE memories SET updated_at = created_at WHERE updated_at = '';
+
+            CREATE INDEX IF NOT EXISTS idx_memories_status
+                ON memories(status, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_memories_expires
+                ON memories(expires_at);
+
+            ALTER TABLE tasks ADD COLUMN due_time TEXT;
+            ALTER TABLE tasks ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';
+            CREATE INDEX IF NOT EXISTS idx_tasks_completed ON tasks(completed_at);
+
+            CREATE INDEX IF NOT EXISTS idx_habit_logs_day ON habit_logs(day);
+
+            PRAGMA user_version = 2;
+            COMMIT;
+            "#,
+        )?;
+    }
+
     seed_defaults(conn)?;
     Ok(())
 }
@@ -129,13 +162,15 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
 fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
     let now = now_iso();
 
-    let defaults: [(&str, &str); 7] = [
+    let defaults: [(&str, &str); 9] = [
         ("ai.provider", "none"),
         ("ai.baseUrl", DEFAULT_AI_BASE_URL),
         ("ai.model", DEFAULT_AI_MODEL),
+        ("ai.memoryExtraction", "1"),
         ("ui.density", "comfortable"),
         ("app.onboarding", "1"),
         ("island.enabled", "1"),
+        ("island.digest.enabled", "1"),
         ("app.closeBehavior", "keep-island"),
     ];
 
@@ -217,7 +252,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version");
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
 
         assert!(is_granted(&conn, "pc.system_info").expect("permiso"));
         assert!(!is_granted(&conn, "pc.read_files").expect("permiso"));

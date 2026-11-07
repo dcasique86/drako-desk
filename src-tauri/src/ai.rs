@@ -73,6 +73,25 @@ pub struct CompletionRequest {
     pub system_prompt: String,
     pub history: Vec<(String, String)>,
     pub user_message: String,
+    /// Tiempo máximo de espera. `None` usa el valor conversacional (90 s);
+    /// las tareas auxiliares como la extracción de memoria usan menos.
+    pub timeout_secs: Option<u64>,
+}
+
+/// Encadena las causas de un error de transporte. `reqwest` solo muestra el
+/// mensaje de nivel superior («error sending request»), que no dice nada útil:
+/// la causa real (DNS, TLS, conexión rechazada) está en la cadena interna.
+fn describe(err: &dyn std::error::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut source = err.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !parts.contains(&text) {
+            parts.push(text);
+        }
+        source = cause.source();
+    }
+    parts.join(" · ")
 }
 
 /// Extrae el mensaje legible de un cuerpo de error.
@@ -115,8 +134,9 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
         request.base_url.trim().trim_end_matches('/')
     );
 
+    let timeout = request.timeout_secs.unwrap_or(90).clamp(5, 300);
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(90))
+        .timeout(Duration::from_secs(timeout))
         .user_agent("DrakoDesk/0.1")
         .build()
         .map_err(|err| {
@@ -136,9 +156,17 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
         .send()
         .await
         .map_err(|err| {
+            // Un timeout casi siempre es el proveedor saturado, no un fallo
+            // de configuración: conviene decirlo sin jerga técnica.
+            if err.is_timeout() {
+                return AppError::new(
+                    "AI_TIMEOUT",
+                    "El proveedor de IA tardó demasiado en responder. Inténtalo de nuevo en unos segundos.",
+                );
+            }
             AppError::new(
                 "AI_UNREACHABLE",
-                format!("No se pudo contactar con el proveedor de IA: {err}"),
+                format!("No se pudo contactar con el proveedor de IA: {}", describe(&err)),
             )
         })?;
 

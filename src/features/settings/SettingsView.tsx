@@ -23,8 +23,14 @@ import {
   settingsApi,
 } from "@/lib/bridge";
 import { PERMISSION_DEFINITIONS } from "@/lib/permissions";
-import { formatDateTime } from "@/lib/time";
-import type { AiConfig, Memory, PermissionKey, SystemInfo } from "@/lib/types";
+import { formatDateTime, formatFullDate, todayKey } from "@/lib/time";
+import type {
+  AiConfig,
+  Memory,
+  MemoryKind,
+  PermissionKey,
+  SystemInfo,
+} from "@/lib/types";
 
 type Tab = "general" | "ai" | "memory" | "permissions" | "data";
 
@@ -45,6 +51,20 @@ const PROVIDERS = [
 const DENSITY_KEY = "ui.density";
 const ISLAND_KEY = "island.enabled";
 const CLOSE_BEHAVIOR_KEY = "app.closeBehavior";
+const MEMORY_EXTRACTION_KEY = "ai.memoryExtraction";
+const DIGEST_KEY = "island.digest.enabled";
+
+const MEMORY_KINDS: { value: MemoryKind; label: string; hint: string }[] = [
+  { value: "preference", label: "Preferencia", hint: "Gustos y forma de trabajar" },
+  { value: "fact", label: "Dato", hint: "Información permanente" },
+  { value: "temporary", label: "Temporal", hint: "Contexto con caducidad" },
+];
+
+const MEMORY_KIND_LABEL: Record<string, string> = {
+  preference: "Preferencia",
+  fact: "Dato",
+  temporary: "Temporal",
+};
 
 export function SettingsView() {
   const [tab, setTab] = useState<Tab>("general");
@@ -60,6 +80,13 @@ export function SettingsView() {
   const [autostartSupported, setAutostartSupported] = useState(true);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [newMemory, setNewMemory] = useState("");
+  const [memoryKind, setMemoryKind] = useState<MemoryKind>("fact");
+  const [memoryExpiry, setMemoryExpiry] = useState("");
+  const [editingMemory, setEditingMemory] = useState<string | null>(null);
+  const [editMemoryContent, setEditMemoryContent] = useState("");
+  const [editMemoryKind, setEditMemoryKind] = useState<MemoryKind>("fact");
+  const [editMemoryExpiry, setEditMemoryExpiry] = useState("");
+  const [cleaningMemories, setCleaningMemories] = useState(false);
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -129,6 +156,12 @@ export function SettingsView() {
 
   const islandEnabled = (settings[ISLAND_KEY] ?? "1") !== "0";
   const exitOnClose = (settings[CLOSE_BEHAVIOR_KEY] ?? "keep-island") === "exit";
+  const memoryExtractionEnabled = (settings[MEMORY_EXTRACTION_KEY] ?? "1") !== "0";
+  const digestEnabled = (settings[DIGEST_KEY] ?? "1") !== "0";
+
+  const pendingMemories = memories.filter((memory) => memory.status === "pending");
+  const confirmedMemories = memories.filter((memory) => memory.status !== "pending");
+  const expiredMemories = memories.filter((memory) => memory.expired);
 
   const toggleIsland = async (enabled: boolean) => {
     const previous = settings[ISLAND_KEY] ?? "1";
@@ -140,6 +173,44 @@ export function SettingsView() {
     } catch (err) {
       setSettings((current) => ({ ...current, [ISLAND_KEY]: previous }));
       toast.push(err instanceof AppError ? err.message : "No se pudo cambiar la isla", "danger");
+    }
+  };
+
+  const toggleMemoryExtraction = async (enabled: boolean) => {
+    const previous = settings[MEMORY_EXTRACTION_KEY] ?? "1";
+    const value = enabled ? "1" : "0";
+    setSettings((current) => ({ ...current, [MEMORY_EXTRACTION_KEY]: value }));
+    try {
+      await settingsApi.set(MEMORY_EXTRACTION_KEY, value);
+      toast.push(
+        enabled ? "Drako podrá proponer recuerdos" : "Extracción de memoria desactivada",
+        "success",
+      );
+    } catch (err) {
+      setSettings((current) => ({ ...current, [MEMORY_EXTRACTION_KEY]: previous }));
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo cambiar la extracción",
+        "danger",
+      );
+    }
+  };
+
+  const toggleDigest = async (enabled: boolean) => {
+    const previous = settings[DIGEST_KEY] ?? "1";
+    const value = enabled ? "1" : "0";
+    setSettings((current) => ({ ...current, [DIGEST_KEY]: value }));
+    try {
+      await settingsApi.set(DIGEST_KEY, value);
+      toast.push(
+        enabled ? "Resumen diario activado" : "Resumen diario desactivado",
+        "success",
+      );
+    } catch (err) {
+      setSettings((current) => ({ ...current, [DIGEST_KEY]: previous }));
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo cambiar el resumen",
+        "danger",
+      );
     }
   };
 
@@ -232,19 +303,117 @@ export function SettingsView() {
   const addMemory = async () => {
     const value = newMemory.trim();
     if (!value) return;
+    if (memoryKind === "temporary" && !memoryExpiry) {
+      toast.push("Un recuerdo temporal necesita una fecha de caducidad.", "danger");
+      return;
+    }
     try {
-      const created = await memoryApi.add(value);
+      const created = await memoryApi.add(
+        value,
+        memoryKind,
+        memoryKind === "temporary" ? memoryExpiry : null,
+      );
       setMemories((current) => [created, ...current]);
       setNewMemory("");
-      toast.push("Nota guardada en la memoria local", "success");
-    } catch {
-      toast.push("No se pudo guardar la nota", "danger");
+      setMemoryExpiry("");
+      toast.push("Recuerdo guardado en la memoria local", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo guardar el recuerdo",
+        "danger",
+      );
+    }
+  };
+
+  const confirmMemory = async (memory: Memory) => {
+    try {
+      const updated = await memoryApi.confirm(memory.id);
+      setMemories((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      toast.push("Recuerdo confirmado", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo confirmar el recuerdo",
+        "danger",
+      );
+    }
+  };
+
+  const discardMemory = async (memory: Memory) => {
+    try {
+      await memoryApi.discard(memory.id);
+      setMemories((current) => current.filter((item) => item.id !== memory.id));
+      toast.push("Candidato descartado", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo descartar el candidato",
+        "danger",
+      );
+    }
+  };
+
+  const beginEditMemory = (memory: Memory) => {
+    setEditingMemory(memory.id);
+    setEditMemoryContent(memory.content);
+    setEditMemoryKind((memory.kind as MemoryKind) ?? "fact");
+    setEditMemoryExpiry(memory.expiresAt ?? "");
+  };
+
+  const saveMemory = async (memory: Memory) => {
+    const value = editMemoryContent.trim();
+    if (!value) return;
+    if (editMemoryKind === "temporary" && !editMemoryExpiry) {
+      toast.push("Un recuerdo temporal necesita una fecha de caducidad.", "danger");
+      return;
+    }
+    try {
+      const updated = await memoryApi.update(memory.id, {
+        content: value,
+        kind: editMemoryKind,
+        expiresAt: editMemoryKind === "temporary" ? editMemoryExpiry : null,
+        clearExpiresAt: editMemoryKind !== "temporary",
+      });
+      setMemories((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setEditingMemory(null);
+      toast.push("Recuerdo actualizado", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo actualizar el recuerdo",
+        "danger",
+      );
     }
   };
 
   const removeMemory = async (memory: Memory) => {
     await memoryApi.remove(memory.id);
     setMemories((current) => current.filter((item) => item.id !== memory.id));
+    if (editingMemory === memory.id) setEditingMemory(null);
+  };
+
+  const cleanupExpiredMemories = async () => {
+    const ok = await confirm({
+      title: "Borrar recuerdos caducados",
+      description: `Se eliminarán ${expiredMemories.length} recuerdo(s) temporales que ya caducaron.`,
+      confirmLabel: "Borrar",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setCleaningMemories(true);
+    try {
+      const removed = await memoryApi.cleanupExpired();
+      setMemories(await memoryApi.list());
+      toast.push(`${removed} recuerdo(s) eliminado(s)`, "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo limpiar la memoria",
+        "danger",
+      );
+    } finally {
+      setCleaningMemories(false);
+    }
   };
 
   const togglePermission = async (key: PermissionKey, granted: boolean) => {
@@ -352,6 +521,12 @@ export function SettingsView() {
                     description="Si lo desactivas, cerrar la ventana principal deja la isla viva y puedes volver desde ella."
                     checked={exitOnClose}
                     onChange={(checked) => void changeCloseBehavior(checked)}
+                  />
+                  <Switch
+                    label="Resumen diario"
+                    description="Desde las 08:00, la isla muestra una vez al día cómo va tu jornada. Si no hay datos, no inventa métricas."
+                    checked={digestEnabled}
+                    onChange={(checked) => void toggleDigest(checked)}
                   />
                 </Section>
 
@@ -529,9 +704,29 @@ export function SettingsView() {
             {tab === "memory" ? (
               <div className="settings-stack">
                 <Section
+                  title="Extracción automática"
+                  description="Drako puede detectar recuerdos útiles en el chat. Siempre son propuestas: nada se guarda sin tu confirmación."
+                >
+                  <Switch
+                    label="Drako puede proponer recuerdos"
+                    description="Se ejecuta después de tus mensajes, con límites de uso y sin bloquear la conversación. Si falla, el chat sigue igual."
+                    checked={memoryExtractionEnabled}
+                    onChange={(checked) => void toggleMemoryExtraction(checked)}
+                  />
+                  <p className="section-note tight">
+                    Las propuestas aparecen en el chat y aquí abajo, en «Pendientes de revisar».
+                    También puedes descartarlas sin guardar nada.
+                  </p>
+                </Section>
+
+                <Section
                   title="Memoria local"
-                  description="Notas que Drako recordará en las próximas conversaciones. Se guardan en tu equipo y puedes borrarlas."
-                  action={<Badge tone="neutral">{memories.length} nota(s)</Badge>}
+                  description="Recuerdos que Drako usará en próximas conversaciones. Se guardan en tu equipo y puedes editarlos o borrarlos."
+                  action={
+                    <Badge tone={pendingMemories.length > 0 ? "warning" : "neutral"}>
+                      {memories.length} recuerdo(s)
+                    </Badge>
+                  }
                 >
                   <div className="memory-form">
                     <TextArea
@@ -540,39 +735,243 @@ export function SettingsView() {
                       placeholder="Ej. Prefiero respuestas cortas y directas. Trabajo por las mañanas."
                       onChange={(event) => setNewMemory(event.target.value)}
                     />
-                    <div className="form-actions">
-                      <Button variant="primary" icon="plus" onClick={() => void addMemory()} disabled={!newMemory.trim()}>
+                    <div className="memory-form-row">
+                      <select
+                        className="input select memory-kind-select"
+                        value={memoryKind}
+                        onChange={(event) => {
+                          const value = event.target.value as MemoryKind;
+                          setMemoryKind(value);
+                          if (value !== "temporary") setMemoryExpiry("");
+                        }}
+                        aria-label="Tipo de recuerdo"
+                      >
+                        {MEMORY_KINDS.map((kind) => (
+                          <option key={kind.value} value={kind.value}>
+                            {kind.label}
+                          </option>
+                        ))}
+                      </select>
+                      {memoryKind === "temporary" ? (
+                        <input
+                          type="date"
+                          className="input input-date"
+                          value={memoryExpiry}
+                          min={todayKey()}
+                          onChange={(event) => setMemoryExpiry(event.target.value)}
+                          aria-label="Fecha de caducidad"
+                        />
+                      ) : null}
+                      <Button
+                        variant="primary"
+                        icon="plus"
+                        onClick={() => void addMemory()}
+                        disabled={!newMemory.trim()}
+                      >
                         Añadir a la memoria
                       </Button>
                     </div>
+                    <p className="section-note tight">
+                      {MEMORY_KINDS.find((kind) => kind.value === memoryKind)?.hint}. Los temporales
+                      caducan en la fecha que indiques.
+                    </p>
                   </div>
 
-                  {memories.length === 0 ? (
-                    <p className="empty-inline">La memoria está vacía.</p>
-                  ) : (
-                    <ul className="memory-list">
-                      {memories.map((memory) => (
-                        <li key={memory.id} className="memory-item">
-                          <Icon name="brain" size={14} className="dim" />
-                          <div className="grow">
-                            <p className="memory-content selectable">{memory.content}</p>
-                            <span className="memory-meta">{formatDateTime(memory.createdAt)}</span>
-                          </div>
-                          <IconButton
-                            icon="trash"
-                            label="Borrar nota"
-                            size={14}
-                            onClick={() => void removeMemory(memory)}
-                          />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  {pendingMemories.length > 0 ? (
+                    <div className="memory-group">
+                      <div className="memory-group-head">
+                        <span>Pendientes de revisar</span>
+                        <Badge tone="warning">{pendingMemories.length}</Badge>
+                      </div>
+                      <ul className="memory-list">
+                        {pendingMemories.map((memory) => (
+                          <li key={memory.id} className="memory-item is-pending">
+                            <Icon name="brain" size={14} className="dim" />
+                            <div className="grow">
+                              <div className="memory-item-head">
+                                <span className="memory-kind">
+                                  {MEMORY_KIND_LABEL[memory.kind] ?? "Recuerdo"}
+                                </span>
+                                {memory.expiresAt ? (
+                                  <span className="memory-meta">
+                                    Caduca el {formatFullDate(memory.expiresAt)}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="memory-content selectable">{memory.content}</p>
+                              <span className="memory-meta">
+                                {memory.source === "ai" ? "Propuesto por Drako" : "Añadido por ti"} ·{" "}
+                                {formatDateTime(memory.createdAt)}
+                              </span>
+                            </div>
+                            <div className="memory-actions">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon="check"
+                                onClick={() => void confirmMemory(memory)}
+                              >
+                                Guardar
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void discardMemory(memory)}
+                              >
+                                Descartar
+                              </Button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  <div className="memory-group">
+                    <div className="memory-group-head">
+                      <span>Guardados</span>
+                      <Badge tone="neutral">{confirmedMemories.length}</Badge>
+                    </div>
+
+                    {confirmedMemories.length === 0 ? (
+                      <p className="empty-inline">Todavía no hay recuerdos guardados.</p>
+                    ) : (
+                      <ul className="memory-list">
+                        {confirmedMemories.map((memory) => (
+                          <li
+                            key={memory.id}
+                            className="memory-item"
+                            data-expired={memory.expired}
+                          >
+                            <Icon name="brain" size={14} className="dim" />
+                            <div className="grow">
+                              {editingMemory === memory.id ? (
+                                <div className="memory-edit">
+                                  <TextArea
+                                    rows={3}
+                                    value={editMemoryContent}
+                                    onChange={(event) => setEditMemoryContent(event.target.value)}
+                                    aria-label="Editar recuerdo"
+                                  />
+                                  <div className="memory-edit-row">
+                                    <select
+                                      className="input select memory-kind-select"
+                                      value={editMemoryKind}
+                                      onChange={(event) => {
+                                        const value = event.target.value as MemoryKind;
+                                        setEditMemoryKind(value);
+                                        if (value !== "temporary") setEditMemoryExpiry("");
+                                      }}
+                                      aria-label="Tipo de recuerdo"
+                                    >
+                                      {MEMORY_KINDS.map((kind) => (
+                                        <option key={kind.value} value={kind.value}>
+                                          {kind.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    {editMemoryKind === "temporary" ? (
+                                      <input
+                                        type="date"
+                                        className="input input-date"
+                                        value={editMemoryExpiry}
+                                        min={todayKey()}
+                                        onChange={(event) => setEditMemoryExpiry(event.target.value)}
+                                        aria-label="Fecha de caducidad"
+                                      />
+                                    ) : null}
+                                  </div>
+                                  <div className="form-actions">
+                                    <Button
+                                      variant="primary"
+                                      size="sm"
+                                      icon="check"
+                                      onClick={() => void saveMemory(memory)}
+                                    >
+                                      Guardar cambios
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setEditingMemory(null)}
+                                    >
+                                      Cancelar
+                                    </Button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="memory-item-head">
+                                    <span className="memory-kind">
+                                      {MEMORY_KIND_LABEL[memory.kind] ?? "Recuerdo"}
+                                    </span>
+                                    {memory.source === "ai" ? (
+                                      <Badge tone="info">Drako</Badge>
+                                    ) : null}
+                                    {memory.expired ? (
+                                      <Badge tone="danger">Caducado</Badge>
+                                    ) : null}
+                                    {memory.expiresAt ? (
+                                      <span className="memory-meta">
+                                        Caduca el {formatFullDate(memory.expiresAt)}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <p className="memory-content selectable">{memory.content}</p>
+                                  <span className="memory-meta">
+                                    {formatDateTime(memory.createdAt)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            {editingMemory !== memory.id ? (
+                              <div className="memory-actions">
+                                <IconButton
+                                  icon="edit"
+                                  label="Editar recuerdo"
+                                  size={14}
+                                  onClick={() => beginEditMemory(memory)}
+                                />
+                                <IconButton
+                                  icon="trash"
+                                  label="Borrar recuerdo"
+                                  size={14}
+                                  onClick={() => void removeMemory(memory)}
+                                />
+                              </div>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  {expiredMemories.length > 0 ? (
+                    <div className="memory-cleanup">
+                      <div className="grow">
+                        <strong>{expiredMemories.length} recuerdo(s) caducado(s)</strong>
+                        <p>
+                          Ya no se usan en el chat. Puedes borrarlos para que la memoria no crezca
+                          sin límite.
+                        </p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon="trash"
+                        loading={cleaningMemories}
+                        onClick={() => void cleanupExpiredMemories()}
+                      >
+                        Borrar caducadas
+                      </Button>
+                    </div>
+                  ) : null}
                 </Section>
 
                 <p className="section-note">
-                  En esta versión la memoria se escribe manualmente. La extracción automática de
-                  recuerdos a partir del chat llegará en una fase posterior.
+                  La extracción automática tiene límites: 40 intentos por hora, 150 al día y 15
+                  segundos por conversación. Si se alcanza el límite, Drako deja de proponer sin
+                  interrumpir el chat.
                 </p>
               </div>
             ) : null}

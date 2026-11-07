@@ -272,3 +272,42 @@ body {
     transition: none;
   }
 }
+
+/* ------------------------------------------------------------
+   Métricas del resumen diario
+   ------------------------------------------------------------ */
+
+.island-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  padding: 0;
+  list-style: none;
+}
+
+.island-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  white-space: nowrap;
+}
+
+.island-metric-value {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.island-metric-label {
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}

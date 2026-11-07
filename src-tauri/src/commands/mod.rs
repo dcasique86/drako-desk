@@ -1,3 +1,5 @@
+pub mod actions;
+pub mod activity;
 pub mod chat;
 pub mod focus;
 pub mod habits;

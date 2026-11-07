@@ -9,7 +9,7 @@ use crate::state::AppState;
 
 const VALID_COLOR: &str = "#ff7a45";
 
-fn compute_streak(logs: &[String], today: NaiveDate) -> i64 {
+pub(crate) fn compute_streak(logs: &[String], today: NaiveDate) -> i64 {
     let mut cursor = today;
     if !logs
         .iter()

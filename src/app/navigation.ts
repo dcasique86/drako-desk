@@ -5,6 +5,7 @@ export type ViewId =
   | "tasks"
   | "habits"
   | "focus"
+  | "activity"
   | "mail"
   | "pc"
   | "settings";
@@ -62,10 +63,20 @@ export const NAV_ITEMS: NavItem[] = [
     group: "asistente",
   },
   {
+    id: "activity",
+    label: "Actividad",
+    icon: "activity",
+    shortcut: "5",
+    eyebrow: "Progreso",
+    title: "Actividad",
+    subtitle: "Lo que has movido de verdad: tareas, hábitos y enfoque.",
+    group: "asistente",
+  },
+  {
     id: "mail",
     label: "Correo",
     icon: "mail",
-    shortcut: "5",
+    shortcut: "6",
     eyebrow: "Bandeja",
     title: "Correo",
     subtitle: "Preparado para conectar tu cuenta cuando la integración esté lista.",
@@ -75,7 +86,7 @@ export const NAV_ITEMS: NavItem[] = [
     id: "pc",
     label: "Mi PC",
     icon: "pc",
-    shortcut: "6",
+    shortcut: "7",
     eyebrow: "Sistema",
     title: "Mi PC",
     subtitle: "Acceso controlado al equipo, con permisos que tú decides.",
@@ -85,7 +96,7 @@ export const NAV_ITEMS: NavItem[] = [
     id: "settings",
     label: "Ajustes",
     icon: "settings",
-    shortcut: "7",
+    shortcut: "8",
     eyebrow: "Configuración",
     title: "Ajustes",
     subtitle: "Drako, memoria, permisos y datos locales.",

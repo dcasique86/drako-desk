@@ -64,6 +64,12 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   x: <path d="M6 6l12 12M18 6 6 18" />,
+  edit: (
+    <>
+      <path d="M4 20h4L18.5 9.5a2.5 2.5 0 0 0-3.5-3.5L4.5 16.5z" />
+      <path d="m13.5 7.5 3 3" />
+    </>
+  ),
   maximize: <rect x="4.5" y="4.5" width="15" height="15" rx="1.5" />,
   restore: (
     <>
@@ -121,6 +127,14 @@ const PATHS: Record<string, ReactNode> = {
     <>
       <path d="M12 3.5 13.6 9l5.4 1.6-5.4 1.7L12 17.8l-1.6-5.5L5 10.6 10.4 9z" />
       <path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" />
+    </>
+  ),
+  activity: (
+    <>
+      <path d="M3.5 20.5h17" />
+      <rect x="5.5" y="11.5" width="3" height="5.5" rx="1" />
+      <rect x="10.5" y="6" width="3" height="11" rx="1" />
+      <rect x="15.5" y="9" width="3" height="8" rx="1" />
     </>
   ),
   play: <path d="M8 5.2v13.6L19 12z" />,

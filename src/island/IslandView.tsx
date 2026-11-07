@@ -13,6 +13,7 @@ const CHAIN_DELAY_MS = 1200;
 
 const KICKER: Record<string, string> = {
   welcome: "Bienvenida",
+  digest: "Resumen",
   tasks: "Tareas",
   habits: "Hábitos",
   ai: "Drako",
@@ -96,6 +97,21 @@ export function IslandView() {
     await closeNotice(false);
     await islandApi.restoreMain();
   }, [closeNotice]);
+
+  // Los avisos con acción abren la ventana principal en una vista concreta
+  // (por ejemplo, el resumen diario lleva a Actividad).
+  const openNoticeAction = useCallback(
+    async (current: IslandNotice) => {
+      const action = current.action;
+      await closeNotice(false);
+      if (action?.view) {
+        await islandApi.openView(action.view);
+      } else {
+        await islandApi.restoreMain();
+      }
+    },
+    [closeNotice],
+  );
 
   // Cola de avisos: primero lo que ya estaba pendiente al arrancar y,
   // después, lo que llegue por eventos (por ejemplo, la IA).
@@ -181,11 +197,22 @@ export function IslandView() {
             <h1 className="island-title">{notice.title}</h1>
             <p className="island-body">{notice.body}</p>
 
+            {notice.metrics && notice.metrics.length > 0 ? (
+              <ul className="island-metrics" aria-label="Métricas de hoy">
+                {notice.metrics.map((metric) => (
+                  <li key={metric.key} className="island-metric">
+                    <span className="island-metric-value">{metric.value}</span>
+                    <span className="island-metric-label">{metric.label}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
             <div className="island-actions">
               <button
                 type="button"
                 className="island-action island-action-primary"
-                onClick={() => void openMain()}
+                onClick={() => void openNoticeAction(notice)}
               >
                 {notice.primaryLabel}
               </button>

@@ -74,6 +74,18 @@ export function formatDateTime(iso: string): string {
   });
 }
 
+/** Fecha completa con día de la semana para fechas propuestas por la IA. */
+export function formatFullDate(day: string, time?: string | null): string {
+  const date = parseDayKey(day);
+  const label = date.toLocaleDateString("es-ES", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+  return time ? `${label} · ${time}` : label;
+}
+
 export function formatDayLabel(day: string): string {
   const date = parseDayKey(day);
   const today = todayKey();

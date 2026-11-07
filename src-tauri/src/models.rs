@@ -9,6 +9,8 @@ pub struct Task {
     pub status: String,
     pub priority: i64,
     pub due_date: Option<String>,
+    pub due_time: Option<String>,
+    pub source: String,
     pub created_at: String,
     pub updated_at: String,
     pub completed_at: Option<String>,
@@ -21,6 +23,7 @@ pub struct NewTask {
     pub notes: Option<String>,
     pub priority: Option<i64>,
     pub due_date: Option<String>,
+    pub due_time: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,8 +33,11 @@ pub struct TaskPatch {
     pub notes: Option<String>,
     pub priority: Option<i64>,
     pub due_date: Option<String>,
+    pub due_time: Option<String>,
     #[serde(default)]
     pub clear_due_date: bool,
+    #[serde(default)]
+    pub clear_due_time: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,13 +116,223 @@ pub struct ChatSendResult {
     pub assistant_message: ChatMessage,
 }
 
+/// Candidatos de memoria detectados tras una respuesta. Llegan ya
+/// persistidos como `pending`: el usuario decide si se confirman.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryCandidateEvent {
+    pub conversation_id: String,
+    pub candidates: Vec<Memory>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Memory {
     pub id: String,
     pub kind: String,
     pub content: String,
+    pub source: String,
+    pub source_ref: Option<String>,
+    pub status: String,
+    pub confidence: Option<f64>,
+    pub expires_at: Option<String>,
+    pub expired: bool,
     pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryPatch {
+    pub content: Option<String>,
+    pub kind: Option<String>,
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub clear_expires_at: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRef {
+    pub id: String,
+    pub title: String,
+    pub due_date: Option<String>,
+    pub due_time: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDraft {
+    pub title: String,
+    pub notes: Option<String>,
+    pub priority: i64,
+    pub due_date: Option<String>,
+    pub due_time: Option<String>,
+    pub date_source: String,
+    pub date_confidence: f64,
+    pub requires_date_review: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskDraftInput {
+    pub title: String,
+    pub notes: Option<String>,
+    pub priority: Option<i64>,
+    pub due_date: Option<String>,
+    pub due_time: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind")]
+pub enum ActionProposal {
+    #[serde(rename = "task.create", rename_all = "camelCase")]
+    Create {
+        id: String,
+        confidence: f64,
+        created_at: String,
+        expires_at: String,
+        draft: TaskDraft,
+    },
+    #[serde(rename = "task.update", rename_all = "camelCase")]
+    Update {
+        id: String,
+        confidence: f64,
+        created_at: String,
+        expires_at: String,
+        task: TaskRef,
+        draft: TaskDraft,
+    },
+    #[serde(rename = "task.complete", rename_all = "camelCase")]
+    Complete {
+        id: String,
+        confidence: f64,
+        created_at: String,
+        expires_at: String,
+        task: TaskRef,
+    },
+}
+
+impl ActionProposal {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Create { id, .. } | Self::Update { id, .. } | Self::Complete { id, .. } => id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind")]
+pub enum AppliedAction {
+    #[serde(rename = "task.create", rename_all = "camelCase")]
+    Create { task: Task },
+    #[serde(rename = "task.update", rename_all = "camelCase")]
+    Update { task: Task },
+    #[serde(rename = "task.complete", rename_all = "camelCase")]
+    Complete { task: Task },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestMetric {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestTasks {
+    pub pending: i64,
+    pub due_today: i64,
+    pub overdue: i64,
+    pub completed_today: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestHabits {
+    pub active: i64,
+    pub completed_today: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestFocus {
+    pub seconds_today: i64,
+    pub sessions_today: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyDigest {
+    pub day: String,
+    pub headline: String,
+    pub body: String,
+    pub metrics: Vec<DigestMetric>,
+    pub tasks: DigestTasks,
+    pub habits: DigestHabits,
+    pub focus: DigestFocus,
+    pub has_data: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityTasks {
+    pub created: i64,
+    pub completed: i64,
+    pub pending: i64,
+    pub overdue: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityHabit {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub target_per_week: i64,
+    pub days_completed: i64,
+    pub days_in_range: i64,
+    pub rate: f64,
+    pub streak: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DayValue {
+    pub day: String,
+    pub value: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityFocus {
+    pub total_seconds: i64,
+    pub sessions: i64,
+    pub completed_sessions: i64,
+    pub by_day: Vec<DayValue>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityDay {
+    pub day: String,
+    pub tasks_completed: i64,
+    pub focus_seconds: i64,
+    pub habits_completed: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityReport {
+    pub from: String,
+    pub to: String,
+    pub days: i64,
+    pub tasks: ActivityTasks,
+    pub habits: Vec<ActivityHabit>,
+    pub focus: ActivityFocus,
+    pub daily: Vec<ActivityDay>,
 }
 
 #[derive(Debug, Clone, Serialize)]

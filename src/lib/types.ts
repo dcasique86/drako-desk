@@ -15,6 +15,10 @@ export interface Task {
   priority: number;
   /** Fecha local `YYYY-MM-DD` */
   dueDate: string | null;
+  /** Hora local `HH:MM`; siempre acompañada de `dueDate` */
+  dueTime: string | null;
+  /** `manual` o `ai` */
+  source: string;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -25,6 +29,7 @@ export interface NewTask {
   notes?: string | null;
   priority?: number;
   dueDate?: string | null;
+  dueTime?: string | null;
 }
 
 export interface Habit {
@@ -81,11 +86,149 @@ export interface ChatSendResult {
   assistantMessage: ChatMessage;
 }
 
+export type MemoryKind = "preference" | "fact" | "temporary";
+export type MemoryStatus = "confirmed" | "pending";
+
 export interface Memory {
   id: string;
   kind: string;
   content: string;
+  source: string;
+  sourceRef: string | null;
+  status: MemoryStatus;
+  confidence: number | null;
+  /** Caducidad local `YYYY-MM-DD` para recuerdos temporales */
+  expiresAt: string | null;
+  expired: boolean;
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryPatch {
+  content?: string;
+  kind?: string;
+  expiresAt?: string | null;
+  clearExpiresAt?: boolean;
+}
+
+export interface MemoryCandidateEvent {
+  conversationId: string;
+  candidates: Memory[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Acciones propuestas por la IA                                      */
+/* ------------------------------------------------------------------ */
+
+export interface TaskRef {
+  id: string;
+  title: string;
+  dueDate: string | null;
+  dueTime: string | null;
+}
+
+export interface TaskDraft {
+  title: string;
+  notes: string | null;
+  priority: number;
+  dueDate: string | null;
+  dueTime: string | null;
+  dateSource: "explicit" | "relative" | "inferred" | "none" | string;
+  dateConfidence: number;
+  /** Una fecha ambigua exige revisión antes de confirmar */
+  requiresDateReview: boolean;
+}
+
+export interface TaskDraftInput {
+  title: string;
+  notes?: string | null;
+  priority?: number;
+  dueDate?: string | null;
+  dueTime?: string | null;
+}
+
+export type ActionProposal =
+  | {
+      kind: "task.create";
+      id: string;
+      confidence: number;
+      createdAt: string;
+      expiresAt: string;
+      draft: TaskDraft;
+    }
+  | {
+      kind: "task.update";
+      id: string;
+      confidence: number;
+      createdAt: string;
+      expiresAt: string;
+      task: TaskRef;
+      draft: TaskDraft;
+    }
+  | {
+      kind: "task.complete";
+      id: string;
+      confidence: number;
+      createdAt: string;
+      expiresAt: string;
+      task: TaskRef;
+    };
+
+export type AppliedAction =
+  | { kind: "task.create"; task: Task }
+  | { kind: "task.update"; task: Task }
+  | { kind: "task.complete"; task: Task };
+
+/* ------------------------------------------------------------------ */
+/* Actividad                                                          */
+/* ------------------------------------------------------------------ */
+
+export interface ActivityTasks {
+  created: number;
+  completed: number;
+  pending: number;
+  overdue: number;
+}
+
+export interface ActivityHabit {
+  id: string;
+  name: string;
+  color: string;
+  targetPerWeek: number;
+  daysCompleted: number;
+  daysInRange: number;
+  /** Porcentaje 0–100 dentro del rango consultado */
+  rate: number;
+  streak: number;
+}
+
+export interface DayValue {
+  day: string;
+  value: number;
+}
+
+export interface ActivityFocus {
+  totalSeconds: number;
+  sessions: number;
+  completedSessions: number;
+  byDay: DayValue[];
+}
+
+export interface ActivityDay {
+  day: string;
+  tasksCompleted: number;
+  focusSeconds: number;
+  habitsCompleted: number;
+}
+
+export interface ActivityReport {
+  from: string;
+  to: string;
+  days: number;
+  tasks: ActivityTasks;
+  habits: ActivityHabit[];
+  focus: ActivityFocus;
+  daily: ActivityDay[];
 }
 
 export interface SystemInfo {
@@ -159,15 +302,30 @@ export interface RuntimeSummary {
   dataDir: string;
 }
 
+export interface DigestMetric {
+  key: string;
+  label: string;
+  value: string;
+}
+
+export interface IslandAction {
+  label: string;
+  /** Vista permitida por el backend (`tasks`, `activity`, …) */
+  view: string;
+}
+
 /** Aviso que Drako Island muestra sobre la ventana compacta. */
 export interface IslandNotice {
   id: string;
-  kind: "welcome" | "tasks" | "habits" | "ai" | string;
+  kind: "welcome" | "tasks" | "habits" | "digest" | "ai" | string;
   title: string;
   body: string;
   /** Expresión de Drako; `DrakoMood` en la UI, cadena en el contrato. */
   mood: string;
   primaryLabel: string;
+  /** Solo el resumen diario envía métricas reales. */
+  metrics?: DigestMetric[];
+  action?: IslandAction | null;
 }
 
 export type IslandMode = "compact" | "notice" | "expanded";

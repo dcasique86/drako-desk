@@ -1,12 +1,14 @@
-use chrono::Local;
+use chrono::{Local, Utc};
 use rusqlite::{params, OptionalExtension};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::ai;
+use crate::commands::memory;
 use crate::db;
 use crate::error::AppError;
-use crate::island::{self, IslandNotice};
-use crate::models::{ChatMessage, ChatSendResult, Conversation};
+use crate::extraction;
+use crate::island::{self, IslandAction, IslandNotice};
+use crate::models::{ChatMessage, ChatSendResult, Conversation, MemoryCandidateEvent};
 use crate::state::AppState;
 
 const DEFAULT_TITLE: &str = "Nueva conversación";
@@ -204,7 +206,15 @@ pub async fn chat_send(
     conversation_id: String,
     content: String,
 ) -> Result<ChatSendResult, AppError> {
+    let extraction_conversation = conversation_id.clone();
+    let extraction_content = content.clone();
     let outcome = chat_send_inner(state.inner(), conversation_id, content).await;
+
+    // La extracción de memoria es best-effort: nunca bloquea la respuesta
+    // ni convierte un fallo secundario en un error visible.
+    if outcome.is_ok() {
+        spawn_memory_extraction(app.clone(), extraction_conversation, extraction_content);
+    }
 
     // La isla solo avisa de lo que requiere atención: un fallo real o una
     // respuesta que llega con la ventana principal oculta. Nunca cada mensaje.
@@ -219,6 +229,11 @@ pub async fn chat_send(
                     body: "Abrí Drako para leerla.".to_string(),
                     mood: "happy".to_string(),
                     primary_label: "Leer".to_string(),
+                    metrics: Vec::new(),
+                    action: Some(IslandAction {
+                        label: "Leer".to_string(),
+                        view: "chat".to_string(),
+                    }),
                 },
             );
         }
@@ -232,6 +247,11 @@ pub async fn chat_send(
                     body: short(&err.message, 140),
                     mood: "alert".to_string(),
                     primary_label: "Ver detalle".to_string(),
+                    metrics: Vec::new(),
+                    action: Some(IslandAction {
+                        label: "Ver detalle".to_string(),
+                        view: "chat".to_string(),
+                    }),
                 },
             );
         }
@@ -239,6 +259,93 @@ pub async fn chat_send(
     }
 
     outcome
+}
+
+fn spawn_memory_extraction(app: AppHandle, conversation_id: String, content: String) {
+    tauri::async_runtime::spawn(async move {
+        let _ = extract_memories(&app, conversation_id, content).await;
+    });
+}
+
+/// Extrae recuerdos del último mensaje del usuario con límites estrictos:
+/// presupuesto por hora/día, enfriamiento por conversación y timeout corto.
+/// Cualquier fallo se ignora en silencio.
+async fn extract_memories(
+    app: &AppHandle,
+    conversation_id: String,
+    content: String,
+) -> Result<(), AppError> {
+    if extraction::is_trivial_message(&content) || content.chars().count() > 2000 {
+        return Ok(());
+    }
+
+    let (enabled, provider, model, base_url) = {
+        let state = app.state::<AppState>();
+        let conn = state.conn()?;
+        let enabled = db::get_setting(&conn, "ai.memoryExtraction")?
+            .map(|value| value != "0")
+            .unwrap_or(true);
+        let provider = db::get_setting(&conn, "ai.provider")?.unwrap_or_else(|| "none".to_string());
+        let model = db::get_setting(&conn, "ai.model")?.unwrap_or_default();
+        let base_url = db::get_setting(&conn, "ai.baseUrl")?
+            .unwrap_or_else(|| db::DEFAULT_AI_BASE_URL.to_string());
+        (enabled, provider, model, base_url)
+    };
+
+    if !enabled || provider == "none" || model.trim().is_empty() {
+        return Ok(());
+    }
+
+    {
+        let state = app.state::<AppState>();
+        let mut budget = state.extraction()?;
+        if !budget.try_acquire(Utc::now(), &conversation_id) {
+            return Ok(());
+        }
+    }
+
+    let Ok(api_key) = ai::get_key(&provider) else {
+        return Ok(());
+    };
+
+    let raw = match ai::complete(ai::CompletionRequest {
+        model,
+        base_url,
+        api_key,
+        system_prompt: extraction::memory_system_prompt(),
+        history: Vec::new(),
+        user_message: content,
+        timeout_secs: Some(15),
+    })
+    .await
+    {
+        Ok(raw) => raw,
+        Err(_) => return Ok(()),
+    };
+
+    let candidates = match extraction::parse_memory_candidates(&raw, db::today_local()) {
+        Ok(candidates) => candidates,
+        Err(_) => return Ok(()),
+    };
+    if candidates.is_empty() {
+        return Ok(());
+    }
+
+    let created = {
+        let state = app.state::<AppState>();
+        let conn = state.conn()?;
+        memory::insert_candidates(&conn, &candidates, &conversation_id)?
+    };
+
+    if !created.is_empty() {
+        let payload = MemoryCandidateEvent {
+            conversation_id,
+            candidates: created,
+        };
+        let _ = app.emit("chat://memory-candidates", payload);
+    }
+
+    Ok(())
 }
 
 /// Recorta un texto para que quepa en un aviso de una línea.
@@ -301,11 +408,7 @@ async fn chat_send_inner(
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
-        let mut memory_stmt =
-            conn.prepare("SELECT content FROM memories ORDER BY created_at DESC LIMIT 40")?;
-        let memories: Vec<String> = memory_stmt
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
+        let memories = memory::prompt_lines(&conn, db::today_local())?;
 
         let provider = db::get_setting(&conn, "ai.provider")?.unwrap_or_else(|| "none".to_string());
         let model = db::get_setting(&conn, "ai.model")?.unwrap_or_default();
@@ -338,6 +441,7 @@ async fn chat_send_inner(
         system_prompt: system_prompt(&memories),
         history: history_slice.to_vec(),
         user_message: content,
+        timeout_secs: None,
     })
     .await?;
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useConfirm, useToast } from "@/components/Overlays";
 import {
+  Badge,
   Button,
   EmptyState,
   IconButton,
@@ -9,13 +10,37 @@ import {
   Segmented,
   TextInput,
 } from "@/components/ui";
-import { AppError, tasksApi } from "@/lib/bridge";
-import { formatDayLabel, todayKey } from "@/lib/time";
-import type { Task } from "@/lib/types";
+import { actionsApi, AppError, tasksApi } from "@/lib/bridge";
+import { formatFullDate, formatDayLabel, todayKey } from "@/lib/time";
+import type { ActionProposal, Task, TaskDraftInput } from "@/lib/types";
 
 type Filter = "pending" | "today" | "done" | "all";
 
 const PRIORITY_LABEL: Record<number, string> = { 0: "Baja", 1: "Normal", 2: "Alta" };
+
+const PROPOSAL_LABEL: Record<string, string> = {
+  "task.create": "Nueva tarea",
+  "task.update": "Editar tarea",
+  "task.complete": "Completar tarea",
+};
+
+interface DraftEdit {
+  dueDate: string;
+  dueTime: string;
+  reviewed: boolean;
+}
+
+function seedDraft(draft: {
+  dueDate: string | null;
+  dueTime: string | null;
+  requiresDateReview: boolean;
+}): DraftEdit {
+  return {
+    dueDate: draft.dueDate ?? "",
+    dueTime: draft.dueTime ?? "",
+    reviewed: !draft.requiresDateReview,
+  };
+}
 
 export function TasksView() {
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -24,10 +49,19 @@ export function TasksView() {
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState(1);
   const [dueDate, setDueDate] = useState("");
+  const [dueTime, setDueTime] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const [aiText, setAiText] = useState("");
+  const [proposing, setProposing] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [proposals, setProposals] = useState<ActionProposal[]>([]);
+  const [edits, setEdits] = useState<Record<string, DraftEdit>>({});
+  const [applyingId, setApplyingId] = useState<string | null>(null);
+
   const inputRef = useRef<HTMLInputElement>(null);
+  const aiInputRef = useRef<HTMLInputElement>(null);
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -35,12 +69,30 @@ export function TasksView() {
     setTasks(await tasksApi.list());
   };
 
+  const rememberDrafts = (list: ActionProposal[]) => {
+    setEdits((current) => {
+      const next = { ...current };
+      for (const proposal of list) {
+        if (next[proposal.id] || proposal.kind === "task.complete") continue;
+        next[proposal.id] = seedDraft(proposal.draft);
+      }
+      return next;
+    });
+  };
+
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
-        const list = await tasksApi.list();
-        if (alive) setTasks(list);
+        const [list, pending] = await Promise.all([
+          tasksApi.list(),
+          actionsApi.list().catch(() => [] as ActionProposal[]),
+        ]);
+        if (alive) {
+          setTasks(list);
+          setProposals(pending);
+          rememberDrafts(pending);
+        }
       } catch (err) {
         toast.push(err instanceof AppError ? err.message : "No se pudieron cargar las tareas", "danger");
       } finally {
@@ -91,10 +143,12 @@ export function TasksView() {
         title: value,
         priority,
         dueDate: dueDate || null,
+        dueTime: dueDate ? dueTime || null : null,
       });
       setTasks((current) => [created, ...current]);
       setTitle("");
       setDueDate("");
+      setDueTime("");
       setPriority(1);
       setDetailsOpen(false);
       inputRef.current?.focus();
@@ -102,6 +156,115 @@ export function TasksView() {
       toast.push(err instanceof AppError ? err.message : "No se pudo crear la tarea", "danger");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const propose = async () => {
+    const value = aiText.trim();
+    if (!value || proposing) return;
+    setProposing(true);
+    setAiError(null);
+    try {
+      const list = await actionsApi.propose(value);
+      if (list.length === 0) {
+        setAiError(
+          "No encontré una acción de tareas en tu petición. Prueba con algo como «añade llamar al dentista mañana a las 9».",
+        );
+        return;
+      }
+      setProposals((current) => [
+        ...list,
+        ...current.filter((item) => !list.some((next) => next.id === item.id)),
+      ]);
+      rememberDrafts(list);
+      setAiText("");
+      aiInputRef.current?.focus();
+    } catch (err) {
+      setAiError(
+        err instanceof AppError ? err.message : "No se pudo interpretar la petición.",
+      );
+    } finally {
+      setProposing(false);
+    }
+  };
+
+  const updateEdit = (id: string, patch: Partial<DraftEdit>) => {
+    setEdits((current) => ({
+      ...current,
+      [id]: { ...current[id]!, ...patch },
+    }));
+  };
+
+  const dismissProposal = async (proposal: ActionProposal) => {
+    setProposals((current) => current.filter((item) => item.id !== proposal.id));
+    setEdits((current) => {
+      const next = { ...current };
+      delete next[proposal.id];
+      return next;
+    });
+    try {
+      await actionsApi.dismiss(proposal.id);
+    } catch {
+      /* La propuesta puede haber caducado: quitarla de la vista basta. */
+    }
+  };
+
+  const applyProposal = async (proposal: ActionProposal) => {
+    if (applyingId) return;
+    setApplyingId(proposal.id);
+
+    const edit = edits[proposal.id];
+    let input: TaskDraftInput | null = null;
+    if (proposal.kind !== "task.complete") {
+      const base = edit ?? seedDraft(proposal.draft);
+      if (base.dueTime && !base.dueDate) {
+        toast.push("Indica el día si quieres fijar una hora.", "danger");
+        setApplyingId(null);
+        return;
+      }
+      input = {
+        title: proposal.draft.title,
+        notes: proposal.draft.notes,
+        priority: proposal.draft.priority,
+        dueDate: base.dueDate || null,
+        dueTime: base.dueTime || null,
+      };
+    }
+
+    try {
+      const applied = await actionsApi.confirm(proposal.id, input);
+      setTasks((current) => {
+        const exists = current.some((task) => task.id === applied.task.id);
+        return exists
+          ? current.map((task) => (task.id === applied.task.id ? applied.task : task))
+          : [applied.task, ...current];
+      });
+      setProposals((current) => current.filter((item) => item.id !== proposal.id));
+      setEdits((current) => {
+        const next = { ...current };
+        delete next[proposal.id];
+        return next;
+      });
+      toast.push(
+        proposal.kind === "task.complete"
+          ? "Tarea completada"
+          : proposal.kind === "task.update"
+            ? "Tarea actualizada"
+            : "Tarea creada",
+        "success",
+      );
+    } catch (err) {
+      const message =
+        err instanceof AppError ? err.message : "No se pudo aplicar la propuesta.";
+      toast.push(message, "danger");
+      if (
+        err instanceof AppError &&
+        (err.code === "PROPOSAL_EXPIRED" || err.code === "PROPOSAL_NOT_FOUND")
+      ) {
+        setProposals((current) => current.filter((item) => item.id !== proposal.id));
+      }
+    } finally {
+      setApplyingId(null);
     }
   };
 
@@ -236,17 +399,226 @@ export function TasksView() {
                       type="date"
                       className="input input-date"
                       value={dueDate}
-                      onChange={(event) => setDueDate(event.target.value)}
+                      onChange={(event) => {
+                        setDueDate(event.target.value);
+                        if (!event.target.value) setDueTime("");
+                      }}
                       aria-label="Fecha límite"
                     />
+                    <input
+                      type="time"
+                      className="input input-date"
+                      value={dueTime}
+                      onChange={(event) => setDueTime(event.target.value)}
+                      disabled={!dueDate}
+                      aria-label="Hora límite"
+                    />
                     {dueDate ? (
-                      <IconButton icon="x" label="Quitar fecha" size={14} onClick={() => setDueDate("")} />
+                      <IconButton
+                        icon="x"
+                        label="Quitar fecha"
+                        size={14}
+                        onClick={() => {
+                          setDueDate("");
+                          setDueTime("");
+                        }}
+                      />
                     ) : null}
                   </div>
                 </div>
               ) : null}
             </div>
           </div>
+
+          <section className="task-ai">
+            <div className="task-ai-head">
+              <span className="task-ai-badge">
+                <Icon name="sparkles" size={15} />
+              </span>
+              <div className="task-ai-copy">
+                <h2 className="task-ai-title">Pídeselo a Drako</h2>
+                <p className="task-ai-text">
+                  Escribe en tus palabras qué quieres crear, cambiar o completar. Drako solo
+                  propone: nada se guarda hasta que confirmes.
+                </p>
+              </div>
+            </div>
+
+            <div className="task-ai-form">
+              <TextInput
+                ref={aiInputRef}
+                value={aiText}
+                placeholder="Ej. añade llamar al dentista mañana a las 9 y completar la de la compra"
+                onChange={(event) => setAiText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void propose();
+                }}
+                aria-label="Pedir una tarea a Drako"
+              />
+              <Button
+                variant="secondary"
+                icon="sparkles"
+                onClick={() => void propose()}
+                loading={proposing}
+                disabled={!aiText.trim()}
+              >
+                Proponer
+              </Button>
+            </div>
+
+            {aiError ? (
+              <div className="inline-alert task-ai-error">
+                <Icon name="alert" size={15} />
+                <div className="grow">{aiError}</div>
+                <IconButton icon="x" label="Descartar aviso" size={14} onClick={() => setAiError(null)} />
+              </div>
+            ) : null}
+
+            {proposals.length > 0 ? (
+              <ul className="proposal-list">
+                {proposals.map((proposal) => {
+                  const edit =
+                    proposal.kind === "task.complete"
+                      ? null
+                      : (edits[proposal.id] ?? seedDraft(proposal.draft));
+                  const needsReview =
+                    proposal.kind !== "task.complete" && proposal.draft.requiresDateReview;
+                  const blocked =
+                    needsReview && (!edit?.reviewed || Boolean(edit?.dueTime && !edit?.dueDate));
+
+                  return (
+                    <li key={proposal.id} className="proposal" data-kind={proposal.kind}>
+                      <div className="proposal-head">
+                        <Badge
+                          tone={
+                            proposal.kind === "task.complete"
+                              ? "success"
+                              : proposal.kind === "task.update"
+                                ? "info"
+                                : "accent"
+                          }
+                          icon={proposal.kind === "task.complete" ? "check" : "sparkles"}
+                        >
+                          {PROPOSAL_LABEL[proposal.kind] ?? proposal.kind}
+                        </Badge>
+                        <span className="proposal-confidence">
+                          {Math.round(proposal.confidence * 100)}% de confianza
+                        </span>
+                        <IconButton
+                          icon="x"
+                          label="Descartar propuesta"
+                          size={13}
+                          onClick={() => void dismissProposal(proposal)}
+                        />
+                      </div>
+
+                      {proposal.kind === "task.complete" ? (
+                        <div className="proposal-body">
+                          <p className="proposal-title">{proposal.task.title}</p>
+                          <p className="proposal-note">
+                            Se marcará como completada. El resto de la tarea no cambia.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="proposal-body">
+                          <p className="proposal-title">{proposal.draft.title}</p>
+                          {proposal.kind === "task.update" ? (
+                            <p className="proposal-note">
+                              Antes: «{proposal.task.title}»
+                            </p>
+                          ) : null}
+                          <div className="proposal-meta">
+                            <span className="task-chip">
+                              <span className={`priority-dot priority-${proposal.draft.priority}`} />
+                              {PRIORITY_LABEL[proposal.draft.priority] ?? "Normal"}
+                            </span>
+                            {edit?.dueDate ? (
+                              <span className="task-chip">
+                                <Icon name="calendar" size={11} />
+                                {formatFullDate(edit.dueDate, edit.dueTime || null)}
+                              </span>
+                            ) : (
+                              <span className="task-chip">Sin fecha</span>
+                            )}
+                          </div>
+
+                          {needsReview ? (
+                            <div className="proposal-review">
+                              <div className="proposal-review-head">
+                                <Icon name="alert" size={13} />
+                                <span>
+                                  La fecha es ambigua. Revísala o corrígela antes de confirmar.
+                                </span>
+                              </div>
+                              <div className="proposal-review-fields">
+                                <input
+                                  type="date"
+                                  className="input input-date"
+                                  value={edit?.dueDate ?? ""}
+                                  onChange={(event) =>
+                                    updateEdit(proposal.id, {
+                                      dueDate: event.target.value,
+                                      dueTime: event.target.value ? edit?.dueTime ?? "" : "",
+                                      reviewed: true,
+                                    })
+                                  }
+                                  aria-label="Fecha revisada"
+                                />
+                                <input
+                                  type="time"
+                                  className="input input-date"
+                                  value={edit?.dueTime ?? ""}
+                                  onChange={(event) =>
+                                    updateEdit(proposal.id, {
+                                      dueTime: event.target.value,
+                                      reviewed: true,
+                                    })
+                                  }
+                                  disabled={!edit?.dueDate}
+                                  aria-label="Hora revisada"
+                                />
+                              </div>
+                              <label className="proposal-check">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(edit?.reviewed)}
+                                  onChange={(event) =>
+                                    updateEdit(proposal.id, { reviewed: event.target.checked })
+                                  }
+                                />
+                                <span>He revisado la fecha</span>
+                              </label>
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+
+                      <div className="proposal-actions">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          icon="check"
+                          onClick={() => void applyProposal(proposal)}
+                          loading={applyingId === proposal.id}
+                          disabled={blocked || (applyingId !== null && applyingId !== proposal.id)}
+                        >
+                          Confirmar
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void dismissProposal(proposal)}
+                          disabled={applyingId === proposal.id}
+                        >
+                          Descartar
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </section>
 
           <div className="toolbar">
             <Segmented<Filter>
@@ -304,12 +676,19 @@ export function TasksView() {
                             <Icon name="calendar" size={11} />
                             {isOverdue ? "Vencida · " : ""}
                             {formatDayLabel(task.dueDate)}
+                            {task.dueTime ? ` · ${task.dueTime}` : ""}
                           </span>
                         ) : null}
                         <span className={`task-chip priority-${task.priority}`}>
                           <span className="priority-dot" />
                           {PRIORITY_LABEL[task.priority]}
                         </span>
+                        {task.source === "ai" ? (
+                          <span className="task-chip is-ai">
+                            <Icon name="sparkles" size={10} />
+                            Drako
+                          </span>
+                        ) : null}
                         {task.notes ? <span className="task-chip">{task.notes}</span> : null}
                       </div>
                     </div>

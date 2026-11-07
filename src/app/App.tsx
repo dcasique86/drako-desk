@@ -6,9 +6,11 @@ import { ChatView } from "@/features/chat/ChatView";
 import { TasksView } from "@/features/tasks/TasksView";
 import { HabitsView } from "@/features/habits/HabitsView";
 import { FocusView } from "@/features/focus/FocusView";
+import { ActivityView } from "@/features/activity/ActivityView";
 import { MailView } from "@/features/mail/MailView";
 import { PcView } from "@/features/pc/PcView";
 import { SettingsView } from "@/features/settings/SettingsView";
+import { onAppNavigate } from "@/lib/bridge";
 
 const VIEW_KEY = "drako.lastView";
 const APP_VERSION = "0.1.0";
@@ -26,6 +28,23 @@ export function App() {
     setView(next);
     localStorage.setItem(VIEW_KEY, next);
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void onAppNavigate((next) => {
+      if (NAV_ITEMS.some((item) => item.id === next)) {
+        navigate(next as ViewId);
+      }
+    }).then((off) => {
+      if (alive) unlisten = off;
+      else off();
+    });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [navigate]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -53,6 +72,7 @@ export function App() {
           {view === "tasks" ? <TasksView /> : null}
           {view === "habits" ? <HabitsView /> : null}
           {view === "focus" ? <FocusView /> : null}
+          {view === "activity" ? <ActivityView /> : null}
           {view === "mail" ? <MailView onNavigate={navigate} /> : null}
           {view === "pc" ? <PcView onNavigate={navigate} /> : null}
           {view === "settings" ? <SettingsView /> : null}

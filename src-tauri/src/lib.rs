@@ -2,9 +2,11 @@ mod ai;
 mod commands;
 mod db;
 mod error;
+mod extraction;
 mod island;
 mod models;
 mod state;
+mod validation;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
@@ -31,6 +33,10 @@ pub fn run() {
             let db_path = data_dir.join("drako.db");
 
             let conn = db::open(&db_path)?;
+
+            // Los recuerdos temporales caducados hace más de un mes ya no
+            // aportan nada y no deben acumularse para siempre.
+            commands::memory::cleanup_stale_expired(&conn, db::today_local())?;
 
             // Preferencias que condicionan el arranque. Se leen antes de
             // mover la conexión al estado compartido.
@@ -62,6 +68,10 @@ pub fn run() {
             // La isla se crea después de la ventana principal (declarada en
             // tauri.conf.json) y comparte este mismo proceso, estado y SQLite.
             island::create(app.handle(), island_enabled)?;
+
+            // El resumen diario también debe aparecer si la app ya estaba
+            // abierta cuando llegaron las 08:00.
+            commands::island::start_daily_digest(app.handle().clone());
 
             // Al arrancar con Windows solo debe verse la isla. En un arranque
             // normal se muestra la principal y se le da el foco.
@@ -125,7 +135,16 @@ pub fn run() {
             commands::chat::chat_send,
             commands::memory::memories_list,
             commands::memory::memories_add,
+            commands::memory::memories_update,
+            commands::memory::memories_confirm,
+            commands::memory::memories_discard,
             commands::memory::memories_delete,
+            commands::memory::memories_cleanup_expired,
+            commands::actions::actions_propose,
+            commands::actions::actions_confirm,
+            commands::actions::actions_dismiss,
+            commands::actions::actions_list,
+            commands::activity::activity_report,
             commands::settings::settings_get_all,
             commands::settings::settings_set,
             commands::settings::ai_config_get,
@@ -143,6 +162,7 @@ pub fn run() {
             commands::island::island_set_mode,
             commands::island::island_next_notice,
             commands::island::island_restore_main,
+            commands::island::island_open_view,
             commands::island::app_exit,
         ])
         .run(tauri::generate_context!())

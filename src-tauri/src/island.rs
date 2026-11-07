@@ -6,6 +6,8 @@ use tauri::{
     WebviewWindowBuilder,
 };
 
+use crate::models::DigestMetric;
+
 /// Etiqueta de la ventana de la isla. Debe coincidir con
 /// `capabilities/island.json` y con el label que usa el frontend.
 pub const LABEL: &str = "island";
@@ -91,8 +93,17 @@ impl Mode {
     }
 }
 
+/// Acción del botón principal de un aviso: abre la ventana principal en
+/// una vista concreta. La lista de vistas válidas se valida en Rust.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IslandAction {
+    pub label: String,
+    pub view: String,
+}
+
 /// Aviso mostrado por la isla. `kind` decide el tono del encabezado y
-/// `mood` la expresión de Drako.
+/// `mood` la expresión de Drako. `metrics` solo lo usa el resumen diario.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandNotice {
@@ -102,6 +113,8 @@ pub struct IslandNotice {
     pub body: String,
     pub mood: String,
     pub primary_label: String,
+    pub metrics: Vec<DigestMetric>,
+    pub action: Option<IslandAction>,
 }
 
 /// Crea la isla oculta, la coloca arriba en el centro y, si corresponde,

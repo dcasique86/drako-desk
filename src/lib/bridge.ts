@@ -10,7 +10,10 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ActionProposal,
+  ActivityReport,
   AiConfig,
+  AppliedAction,
   ChatMessage,
   ChatSendResult,
   Conversation,
@@ -23,10 +26,13 @@ import type {
   IslandMode,
   IslandNotice,
   Memory,
+  MemoryCandidateEvent,
+  MemoryPatch,
   NewTask,
   PermissionKey,
   SystemInfo,
   Task,
+  TaskDraftInput,
 } from "./types";
 import { computeStreak, todayKey, toDayKey } from "./time";
 
@@ -85,8 +91,10 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 export const tasksApi = {
   list: () => call<Task[]>("tasks_list"),
   create: (input: NewTask) => call<Task>("tasks_create", { input }),
-  update: (id: string, patch: Partial<NewTask>) =>
-    call<Task>("tasks_update", { id, patch }),
+  update: (
+    id: string,
+    patch: Partial<NewTask> & { clearDueDate?: boolean; clearDueTime?: boolean },
+  ) => call<Task>("tasks_update", { id, patch }),
   toggle: (id: string) => call<Task>("tasks_toggle", { id }),
   remove: (id: string) => call<void>("tasks_delete", { id }),
   clearCompleted: () => call<number>("tasks_clear_completed"),
@@ -147,8 +155,44 @@ export const chatApi = {
 
 export const memoryApi = {
   list: () => call<Memory[]>("memories_list"),
-  add: (content: string, kind = "nota") => call<Memory>("memories_add", { content, kind }),
+  add: (content: string, kind = "fact", expiresAt: string | null = null) =>
+    call<Memory>("memories_add", { content, kind, expiresAt }),
+  update: (id: string, patch: MemoryPatch) =>
+    call<Memory>("memories_update", { id, patch }),
+  confirm: (id: string) => call<Memory>("memories_confirm", { id }),
+  discard: (id: string) => call<void>("memories_discard", { id }),
   remove: (id: string) => call<void>("memories_delete", { id }),
+  cleanupExpired: () => call<number>("memories_cleanup_expired"),
+  /** Candidatos detectados por la IA después de una respuesta del chat. */
+  async onCandidates(
+    handler: (event: MemoryCandidateEvent) => void,
+  ): Promise<() => void> {
+    if (!isDesktop) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<MemoryCandidateEvent>("chat://memory-candidates", (event) =>
+      handler(event.payload),
+    );
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Acciones de tareas con IA                                          */
+/* ------------------------------------------------------------------ */
+
+export const actionsApi = {
+  propose: (text: string) => call<ActionProposal[]>("actions_propose", { text }),
+  confirm: (id: string, input?: TaskDraftInput | null) =>
+    call<AppliedAction>("actions_confirm", { id, input: input ?? null }),
+  dismiss: (id: string) => call<boolean>("actions_dismiss", { id }),
+  list: () => call<ActionProposal[]>("actions_list"),
+};
+
+/* ------------------------------------------------------------------ */
+/* Actividad                                                          */
+/* ------------------------------------------------------------------ */
+
+export const activityApi = {
+  report: (days = 7) => call<ActivityReport>("activity_report", { days }),
 };
 
 /* ------------------------------------------------------------------ */
@@ -263,7 +307,21 @@ export const islandApi = {
     const { listen } = await import("@tauri-apps/api/event");
     return listen<IslandNotice>("island://notify", (event) => handler(event.payload));
   },
+  /** Abre la ventana principal en una vista concreta desde un aviso. */
+  async openView(view: string): Promise<void> {
+    if (!isDesktop) return;
+    await call<void>("island_open_view", { view });
+  },
 };
+
+/** Navegación ordenada por la isla u otra ventana. */
+export async function onAppNavigate(
+  handler: (view: string) => void,
+): Promise<() => void> {
+  if (!isDesktop) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<string>("app://navigate", (event) => handler(event.payload));
+}
 
 /* ================================================================== */
 /* Backend de navegador (solo desarrollo de UI)                        */
@@ -291,6 +349,17 @@ const PERMISSION_DEFAULTS: Record<PermissionKey, boolean> = {
   "actions.without_confirmation": false,
 };
 
+const SETTINGS_DEFAULTS: Record<string, string> = {
+  "ai.provider": "none",
+  "ai.model": "",
+  "ai.baseUrl": "https://api.openai.com/v1",
+  "ai.memoryExtraction": "1",
+  "ui.density": "comfortable",
+  "island.enabled": "1",
+  "island.digest.enabled": "1",
+  "app.closeBehavior": "keep-island",
+};
+
 function uid(): string {
   return crypto.randomUUID();
 }
@@ -299,20 +368,37 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function normalizeTask(raw: Task): Task {
+  return { ...raw, dueTime: raw.dueTime ?? null, source: raw.source ?? "manual" };
+}
+
+function normalizeMemory(raw: Memory): Memory {
+  return {
+    ...raw,
+    source: raw.source ?? "manual",
+    sourceRef: raw.sourceRef ?? null,
+    status: raw.status ?? "confirmed",
+    confidence: raw.confidence ?? null,
+    expiresAt: raw.expiresAt ?? null,
+    expired: raw.expired ?? false,
+    updatedAt: raw.updatedAt ?? raw.createdAt,
+  };
+}
+
 function loadDb(): BrowserDb {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Partial<BrowserDb>;
       return {
-        tasks: parsed.tasks ?? [],
+        tasks: (parsed.tasks ?? []).map(normalizeTask),
         habits: parsed.habits ?? [],
         habitLogs: parsed.habitLogs ?? [],
         focus: parsed.focus ?? [],
         conversations: parsed.conversations ?? [],
         messages: parsed.messages ?? [],
-        memories: parsed.memories ?? [],
-        settings: parsed.settings ?? {},
+        memories: (parsed.memories ?? []).map(normalizeMemory),
+        settings: { ...SETTINGS_DEFAULTS, ...(parsed.settings ?? {}) },
         permissions: { ...PERMISSION_DEFAULTS, ...(parsed.permissions ?? {}) },
       };
     } catch {
@@ -327,7 +413,7 @@ function loadDb(): BrowserDb {
     conversations: [],
     messages: [],
     memories: [],
-    settings: {},
+    settings: { ...SETTINGS_DEFAULTS },
     permissions: { ...PERMISSION_DEFAULTS },
   };
 }
@@ -365,6 +451,8 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
         status: "pending",
         priority: input.priority ?? 1,
         dueDate: input.dueDate ?? null,
+        dueTime: input.dueTime ?? null,
+        source: "manual",
         createdAt: nowIso(),
         updatedAt: nowIso(),
         completedAt: null,
@@ -519,23 +607,192 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
         "NO_PROVIDER",
         "La IA necesita el backend de escritorio y una clave de API configurada.",
       );
-    case "memories_list":
-      return as([...d.memories].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)));
+    case "memories_list": {
+      const today = todayKey();
+      return as(
+        [...d.memories]
+          .map((memory) => ({
+            ...memory,
+            expired:
+              memory.kind === "temporary" &&
+              memory.expiresAt !== null &&
+              memory.expiresAt < today,
+          }))
+          .sort((a, b) => {
+            if (a.status !== b.status) return a.status === "pending" ? -1 : 1;
+            return a.updatedAt < b.updatedAt ? 1 : -1;
+          }),
+      );
+    }
     case "memories_add": {
       const memory: Memory = {
         id: uid(),
-        kind: String(args.kind ?? "nota"),
+        kind: String(args.kind ?? "fact"),
         content: String(args.content),
+        source: "manual",
+        sourceRef: null,
+        status: "confirmed",
+        confidence: null,
+        expiresAt: (args.expiresAt as string | null) ?? null,
+        expired: false,
         createdAt: nowIso(),
+        updatedAt: nowIso(),
       };
       d.memories.push(memory);
       persist();
       return as(memory);
     }
+    case "memories_update": {
+      const memory = d.memories.find((m) => m.id === args.id);
+      if (!memory) throw new AppError("NOT_FOUND", "Memoria no encontrada");
+      const patch = args.patch as MemoryPatch;
+      if (patch.content !== undefined) memory.content = patch.content;
+      if (patch.kind !== undefined) memory.kind = patch.kind;
+      if (patch.clearExpiresAt) memory.expiresAt = null;
+      else if (patch.expiresAt !== undefined) memory.expiresAt = patch.expiresAt;
+      memory.updatedAt = nowIso();
+      persist();
+      return as(memory);
+    }
+    case "memories_confirm": {
+      const memory = d.memories.find((m) => m.id === args.id);
+      if (!memory) throw new AppError("NOT_FOUND", "Memoria no encontrada");
+      memory.status = "confirmed";
+      memory.updatedAt = nowIso();
+      persist();
+      return as(memory);
+    }
+    case "memories_discard": {
+      d.memories = d.memories.filter(
+        (m) => m.id !== args.id || m.status !== "pending",
+      );
+      persist();
+      return as(undefined);
+    }
     case "memories_delete": {
       d.memories = d.memories.filter((m) => m.id !== args.id);
       persist();
       return as(undefined);
+    }
+    case "memories_cleanup_expired": {
+      const today = todayKey();
+      const before = d.memories.length;
+      d.memories = d.memories.filter(
+        (m) =>
+          !(
+            m.kind === "temporary" &&
+            m.expiresAt !== null &&
+            m.expiresAt < today
+          ),
+      );
+      persist();
+      return as(before - d.memories.length);
+    }
+    case "actions_propose":
+      throw new AppError(
+        "NO_PROVIDER",
+        "Las propuestas de tareas necesitan la app de escritorio y una clave de API.",
+      );
+    case "actions_confirm":
+    case "actions_dismiss":
+    case "actions_list":
+      throw new AppError(
+        "NOT_DESKTOP",
+        "Las acciones de tareas requieren la aplicación de escritorio.",
+      );
+    case "activity_report": {
+      const days = Number(args.days ?? 7);
+      const to = todayKey();
+      const fromDate = new Date();
+      fromDate.setDate(fromDate.getDate() - (days - 1));
+      const from = toDayKey(fromDate);
+      const daily = Array.from({ length: days }, (_, offset) => {
+        const date = new Date(fromDate);
+        date.setDate(date.getDate() + offset);
+        return {
+          day: toDayKey(date),
+          tasksCompleted: 0,
+          focusSeconds: 0,
+          habitsCompleted: 0,
+        };
+      });
+      const indexOf = (iso: string) => {
+        const day = toDayKey(new Date(iso));
+        return daily.findIndex((item) => item.day === day);
+      };
+      let completed = 0;
+      let pending = 0;
+      let overdue = 0;
+      for (const task of d.tasks) {
+        if (task.completedAt && indexOf(task.completedAt) >= 0) {
+          completed += 1;
+          daily[indexOf(task.completedAt)]!.tasksCompleted += 1;
+        }
+        if (task.status === "pending") {
+          pending += 1;
+          if (task.dueDate && task.dueDate < to) overdue += 1;
+        }
+      }
+      const focusByDay = new Map<string, number>();
+      let focusSeconds = 0;
+      let focusSessions = 0;
+      let completedSessions = 0;
+      for (const session of d.focus) {
+        const index = indexOf(session.startedAt);
+        if (index < 0) continue;
+        focusSeconds += session.durationSeconds;
+        focusSessions += 1;
+        if (session.completed) completedSessions += 1;
+        daily[index]!.focusSeconds += session.durationSeconds;
+        focusByDay.set(daily[index]!.day, daily[index]!.focusSeconds);
+      }
+      const habits = d.habits
+        .filter((habit) => !habit.archived)
+        .map((habit) => {
+          const logs = d.habitLogs
+            .filter((log) => log.habitId === habit.id)
+            .map((log) => log.day);
+          let daysCompleted = 0;
+          for (const day of logs) {
+            const index = daily.findIndex((item) => item.day === day);
+            if (index >= 0) {
+              daysCompleted += 1;
+              daily[index]!.habitsCompleted += 1;
+            }
+          }
+          return {
+            id: habit.id,
+            name: habit.name,
+            color: habit.color,
+            targetPerWeek: habit.targetPerWeek,
+            daysCompleted,
+            daysInRange: days,
+            rate: Math.round((daysCompleted / days) * 1000) / 10,
+            streak: computeStreak(logs),
+          };
+        });
+      const created = d.tasks.filter(
+        (task) =>
+          toDayKey(new Date(task.createdAt)) >= from &&
+          toDayKey(new Date(task.createdAt)) <= to,
+      ).length;
+      return as({
+        from,
+        to,
+        days,
+        tasks: { created, completed, pending, overdue },
+        habits,
+        focus: {
+          totalSeconds: focusSeconds,
+          sessions: focusSessions,
+          completedSessions,
+          byDay: daily.map((item) => ({
+            day: item.day,
+            value: focusByDay.get(item.day) ?? 0,
+          })),
+        },
+        daily,
+      });
     }
     case "settings_get_all":
       return as({ ...d.settings });

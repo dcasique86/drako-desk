@@ -10,13 +10,15 @@ use crate::models::{AiConfig, AiConfigInput};
 use crate::state::AppState;
 
 const ALLOWED_PROVIDERS: [&str; 3] = ["openai", "compatible", "none"];
-const EDITABLE_KEYS: [&str; 7] = [
+const EDITABLE_KEYS: [&str; 9] = [
     "ai.provider",
     "ai.model",
     "ai.baseUrl",
+    "ai.memoryExtraction",
     "ui.density",
     "app.onboarding",
     "island.enabled",
+    "island.digest.enabled",
     "app.closeBehavior",
 ];
 
@@ -51,6 +53,12 @@ pub fn settings_set(
     }
     if key == "island.enabled" && value != "0" && value != "1" {
         return Err(AppError::invalid("Valor no válido para la isla."));
+    }
+    if key == "ai.memoryExtraction" && value != "0" && value != "1" {
+        return Err(AppError::invalid("Valor no válido para la extracción de memoria."));
+    }
+    if key == "island.digest.enabled" && value != "0" && value != "1" {
+        return Err(AppError::invalid("Valor no válido para el resumen diario."));
     }
     if key == "app.closeBehavior" && value != "keep-island" && value != "exit" {
         return Err(AppError::invalid("Comportamiento de cierre no válido."));
