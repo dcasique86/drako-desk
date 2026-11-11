@@ -27,6 +27,8 @@ import { PERMISSION_DEFINITIONS } from "@/lib/permissions";
 import { formatDateTime, formatFullDate, todayKey } from "@/lib/time";
 import type {
   AiConfig,
+  AiConnectionTest,
+  AiModelInfo,
   Memory,
   MemoryKind,
   PermissionKey,
@@ -75,6 +77,13 @@ const MEMORY_KIND_LABEL: Record<string, string> = {
   temporary: "Temporal",
 };
 
+/** Resultado de probar un modelo concreto desde la lista. */
+interface ModelProbe {
+  ok: boolean;
+  latencyMs: number;
+  error?: string;
+}
+
 export function SettingsView() {
   const [tab, setTab] = useState<Tab>("general");
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -100,6 +109,13 @@ export function SettingsView() {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
+  const [connection, setConnection] = useState<AiConnectionTest | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [testingModel, setTestingModel] = useState<string | null>(null);
+  const [modelResults, setModelResults] = useState<Record<string, ModelProbe>>({});
+  const [models, setModels] = useState<AiModelInfo[]>([]);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [modelFilter, setModelFilter] = useState("");
   const [loading, setLoading] = useState(true);
 
   const confirm = useConfirm();
@@ -194,6 +210,12 @@ export function SettingsView() {
     () => PROVIDERS.find((item) => item.value === provider),
     [provider],
   );
+
+  const filteredModels = useMemo(() => {
+    const term = modelFilter.trim().toLowerCase();
+    if (!term) return models;
+    return models.filter((item) => item.id.toLowerCase().includes(term));
+  }, [models, modelFilter]);
 
   const changeDensity = async (value: string) => {
     setSettings((current) => ({ ...current, [DENSITY_KEY]: value }));
@@ -403,7 +425,75 @@ export function SettingsView() {
     if (!ok) return;
     await settingsApi.clearApiKey(provider === "none" ? "openai" : provider);
     setConfig(await settingsApi.aiConfig());
+    setConnection(null);
+    setModelResults({});
     toast.push("Clave eliminada", "success");
+  };
+
+  /** Prueba el modelo guardado o uno concreto de la lista. */
+  const testConnection = async (target?: string) => {
+    setTesting(true);
+    setTestingModel(target ?? null);
+    try {
+      const result = await settingsApi.testConnection(target);
+      setConnection(result);
+      if (result.models.length > 0) setModels(result.models);
+      setModelsError(result.modelsError);
+      setModelResults((current) => ({
+        ...current,
+        [result.model]: {
+          ok: result.ok,
+          latencyMs: result.latencyMs,
+          error: result.error ?? undefined,
+        },
+      }));
+      if (result.ok) {
+        toast.push(
+          `${result.model} respondió en ${(result.latencyMs / 1000).toFixed(1)} s`,
+          "success",
+        );
+      } else {
+        toast.push(result.error ?? "El modelo no respondió", "danger");
+      }
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo probar la conexión",
+        "danger",
+      );
+    } finally {
+      setTesting(false);
+      setTestingModel(null);
+    }
+  };
+
+  /** Aplica un modelo de la lista a la configuración guardada. */
+  const useModel = async (id: string) => {
+    setModel(id);
+    if (provider === "none") {
+      toast.push("Modelo seleccionado. Guarda la configuración para aplicarlo.");
+      return;
+    }
+    setSavingConfig(true);
+    try {
+      const updated = await settingsApi.saveAiConfig({
+        provider,
+        model: id,
+        baseUrl: baseUrl.trim(),
+      });
+      setConfig(updated);
+      setProvider(updated.provider);
+      setModel(updated.model);
+      setBaseUrl(updated.baseUrl);
+      setConnection(null);
+      toast.push(`Ahora se usa ${updated.model}`, "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo cambiar el modelo",
+        "danger",
+      );
+    } finally {
+      setSavingConfig(false);
+    }
   };
 
   const addMemory = async () => {
@@ -795,6 +885,136 @@ export function SettingsView() {
                       por el frontend ni queda en memoria después de cerrar el diálogo.
                     </p>
                   )}
+                </Section>
+
+                <Section
+                  title="Probar conexión"
+                  description="Comprueba que el proveedor responde de verdad y encuentra un modelo que no esté saturado."
+                  action={
+                    <Badge
+                      tone={
+                        testing
+                          ? "info"
+                          : connection
+                            ? connection.ok
+                              ? "success"
+                              : "danger"
+                            : "neutral"
+                      }
+                      icon={testing ? "sparkles" : connection ? (connection.ok ? "check" : "alert") : "sparkles"}
+                    >
+                      {testing
+                        ? "Comprobando…"
+                        : connection
+                          ? connection.ok
+                            ? `${(connection.latencyMs / 1000).toFixed(1)} s`
+                            : "Sin respuesta"
+                          : "Sin probar"}
+                    </Badge>
+                  }
+                >
+                  <div className="form-actions">
+                    <Button
+                      variant="secondary"
+                      icon="play"
+                      loading={testing && testingModel === null}
+                      disabled={!isDesktop || !hasKey || provider === "none" || testing}
+                      onClick={() => void testConnection()}
+                    >
+                      Probar conexión
+                    </Button>
+                  </div>
+
+                  <p className="section-note tight">
+                    Se prueba la configuración guardada con una petición mínima. No gasta
+                    dictados ni cambia nada. Si el proveedor está saturado, aquí lo verás con su
+                    error exacto.
+                  </p>
+
+                  {connection ? (
+                    <div
+                      className={`connection-result ${connection.ok ? "is-ok" : "is-error"}`}
+                      role={connection.ok ? "status" : "alert"}
+                    >
+                      <Icon name={connection.ok ? "check" : "alert"} size={15} />
+                      <div>
+                        <strong>
+                          {connection.ok
+                            ? `${connection.model} respondió en ${(connection.latencyMs / 1000).toFixed(1)} s`
+                            : `${connection.model} no respondió`}
+                        </strong>
+                        {connection.ok ? (
+                          connection.detail ? (
+                            <p className="selectable">«{connection.detail}»</p>
+                          ) : null
+                        ) : (
+                          <p className="selectable">{connection.error}</p>
+                        )}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {modelsError ? (
+                    <p className="section-note tight">
+                      No se pudo listar los modelos: {modelsError}
+                    </p>
+                  ) : null}
+
+                  {models.length > 0 ? (
+                    <>
+                      <div className="model-list-head">
+                        <span>Modelos disponibles · {models.length}</span>
+                        <TextInput
+                          value={modelFilter}
+                          placeholder="Filtrar modelos"
+                          aria-label="Filtrar modelos"
+                          onChange={(event) => setModelFilter(event.target.value)}
+                        />
+                      </div>
+
+                      <ul className="model-list">
+                        {filteredModels.map((item) => {
+                          const result = modelResults[item.id];
+                          const inUse = item.id === config?.model;
+                          return (
+                            <li key={item.id} className="model-item" data-active={inUse}>
+                              <span className="model-name mono selectable">{item.id}</span>
+                              {inUse ? <Badge tone="accent">En uso</Badge> : null}
+                              {result ? (
+                                <Badge tone={result.ok ? "success" : "danger"}>
+                                  {result.ok
+                                    ? `${(result.latencyMs / 1000).toFixed(1)} s`
+                                    : "Falla"}
+                                </Badge>
+                              ) : null}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                loading={testingModel === item.id}
+                                disabled={testing}
+                                onClick={() => void testConnection(item.id)}
+                              >
+                                Probar
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon="check"
+                                disabled={inUse || provider === "none" || savingConfig}
+                                onClick={() => void useModel(item.id)}
+                              >
+                                Usar
+                              </Button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+
+                      {filteredModels.length === 0 ? (
+                        <p className="empty-inline">Ningún modelo coincide con el filtro.</p>
+                      ) : null}
+                    </>
+                  ) : null}
                 </Section>
 
                 <Section title="Cómo usa Drako la IA" description="Transparencia sobre lo que se envía.">

@@ -13,6 +13,7 @@ import type {
   ActionProposal,
   ActivityReport,
   AiConfig,
+  AiConnectionTest,
   AppliedAction,
   ChatMessage,
   ChatSendResult,
@@ -215,6 +216,9 @@ export const settingsApi = {
   setApiKey: (provider: string, key: string) =>
     call<void>("ai_key_set", { provider, key }),
   clearApiKey: (provider: string) => call<void>("ai_key_clear", { provider }),
+  /** Prueba real del proveedor: lista modelos y comprueba uno concreto. */
+  testConnection: (model?: string) =>
+    call<AiConnectionTest>("ai_test_connection", { model: model ?? null }),
 };
 
 /* ------------------------------------------------------------------ */
@@ -877,6 +881,11 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       );
     case "ai_key_clear":
       return as(undefined);
+    case "ai_test_connection":
+      throw new AppError(
+        "NOT_DESKTOP",
+        "Probar la conexión con el proveedor necesita la aplicación de escritorio.",
+      );
     case "permissions_list":
       return as({ ...d.permissions });
     case "permissions_set":

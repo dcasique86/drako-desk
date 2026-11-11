@@ -391,3 +391,49 @@ pub struct AiConfigInput {
     pub model: String,
     pub base_url: String,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiModelInfo {
+    pub id: String,
+}
+
+/// Resultado de «Probar conexión»: si el modelo respondió, cuánto tardó,
+/// la lista de modelos disponibles y el error exacto si algo falló.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTest {
+    pub ok: bool,
+    pub model: String,
+    pub latency_ms: u64,
+    pub detail: String,
+    pub error: Option<String>,
+    pub models: Vec<AiModelInfo>,
+    pub models_error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AiConnectionTest, AiModelInfo};
+
+    #[test]
+    fn el_resultado_de_conexion_usa_camel_case() {
+        let result = AiConnectionTest {
+            ok: true,
+            model: "modelo".to_string(),
+            latency_ms: 1200,
+            detail: "ok".to_string(),
+            error: None,
+            models: vec![AiModelInfo {
+                id: "modelo".to_string(),
+            }],
+            models_error: None,
+        };
+
+        let json = serde_json::to_value(&result).expect("serializa");
+        assert_eq!(json["latencyMs"], 1200);
+        assert_eq!(json["models"][0]["id"], "modelo");
+        assert!(json.get("modelsError").is_some());
+        assert!(json.get("latency_ms").is_none());
+    }
+}

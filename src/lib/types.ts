@@ -270,6 +270,20 @@ export interface AiConfig {
   hasKey: boolean;
 }
 
+export interface AiModelInfo {
+  id: string;
+}
+
+export interface AiConnectionTest {
+  ok: boolean;
+  model: string;
+  latencyMs: number;
+  detail: string;
+  error: string | null;
+  models: AiModelInfo[];
+  modelsError: string | null;
+}
+
 export interface KeyStatus {
   provider: string;
   hasKey: boolean;

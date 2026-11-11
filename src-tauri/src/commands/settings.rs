@@ -6,7 +6,7 @@ use crate::ai;
 use crate::db;
 use crate::error::AppError;
 use crate::island;
-use crate::models::{AiConfig, AiConfigInput};
+use crate::models::{AiConfig, AiConfigInput, AiConnectionTest};
 use crate::state::AppState;
 
 const ALLOWED_PROVIDERS: [&str; 3] = ["openai", "compatible", "none"];
@@ -191,4 +191,64 @@ pub fn ai_key_clear(provider: String) -> Result<(), AppError> {
         return Err(AppError::invalid("Proveedor no válido."));
     }
     ai::clear_key(&provider)
+}
+
+/// Comprueba la conexión real con el proveedor: lista los modelos
+/// disponibles y hace una petición mínima con el modelo indicado (o el
+/// guardado). No modifica la configuración ni gasta un dictado.
+#[tauri::command]
+pub async fn ai_test_connection(
+    state: State<'_, AppState>,
+    model: Option<String>,
+) -> Result<AiConnectionTest, AppError> {
+    let (provider, saved_model, base_url) = {
+        let conn = state.conn()?;
+        let provider = db::get_setting(&conn, "ai.provider")?.unwrap_or_else(|| "none".to_string());
+        let saved_model = db::get_setting(&conn, "ai.model")?.unwrap_or_default();
+        let base_url = db::get_setting(&conn, "ai.baseUrl")?
+            .unwrap_or_else(|| db::DEFAULT_AI_BASE_URL.to_string());
+        (provider, saved_model, base_url)
+    };
+
+    if provider == "none" {
+        return Err(AppError::new(
+            "NO_PROVIDER",
+            "Elige un proveedor de IA, guarda la configuración y añade una clave.",
+        ));
+    }
+
+    let api_key = ai::get_key(&provider)?;
+
+    let model = model
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or(saved_model);
+
+    if model.is_empty() {
+        return Err(AppError::new(
+            "NO_MODEL",
+            "No hay modelo configurado. Escribe uno y guarda la configuración.",
+        ));
+    }
+
+    // La lista es informativa: si falla, la prueba del modelo sigue en pie.
+    let (models, models_error) = match ai::list_models(&base_url, &api_key).await {
+        Ok(models) => (models, None),
+        Err(err) => (Vec::new(), Some(err.message)),
+    };
+
+    let (ok, latency_ms, detail, error) = match ai::probe_model(&base_url, &api_key, &model).await {
+        Ok((latency_ms, reply)) => (true, latency_ms, reply, None),
+        Err(err) => (false, 0, String::new(), Some(err.message)),
+    };
+
+    Ok(AiConnectionTest {
+        ok,
+        model,
+        latency_ms,
+        detail,
+        error,
+        models,
+        models_error,
+    })
 }

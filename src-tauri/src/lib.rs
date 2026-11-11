@@ -152,6 +152,7 @@ pub fn run() {
             commands::settings::ai_config_set,
             commands::settings::ai_key_set,
             commands::settings::ai_key_clear,
+            commands::settings::ai_test_connection,
             commands::permissions::permissions_list,
             commands::permissions::permissions_set,
             commands::voice::voice_status,

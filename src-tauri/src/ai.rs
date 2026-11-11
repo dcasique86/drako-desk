@@ -1,8 +1,9 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::error::AppError;
+use crate::models::AiModelInfo;
 
 const KEYRING_SERVICE: &str = "com.drako.desk";
 const KEYRING_ACCOUNT_PREFIX: &str = "ai.";
@@ -191,19 +192,7 @@ async fn send_chat(
     let body = response.text().await.unwrap_or_default();
 
     if !status.is_success() {
-        let detail = error_detail(&body);
-
-        let code = match status.as_u16() {
-            401 | 403 => "INVALID_API_KEY",
-            404 => "MODEL_NOT_FOUND",
-            429 => "RATE_LIMITED",
-            _ => "AI_ERROR",
-        };
-
-        return Err(AppError::new(
-            code,
-            format!("El proveedor respondió {status}: {detail}"),
-        ));
+        return Err(status_error(status, &body));
     }
 
     let parsed: Value = serde_json::from_str(&body)?;
@@ -218,13 +207,140 @@ async fn send_chat(
         .to_string();
 
     if content.is_empty() {
-        return Err(AppError::new(
-            "AI_EMPTY",
-            "El proveedor devolvió una respuesta vacía.",
-        ));
+        // Un contenido vacío casi nunca es un fallo de configuración: el
+        // modelo puede estar saturado o haber gastado el turno en razonar.
+        // Decirlo así evita que el usuario revise su clave sin motivo.
+        let finish = parsed
+            .get("choices")
+            .and_then(|choices| choices.get(0))
+            .and_then(|choice| choice.get("finish_reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+
+        let message = if finish == "length" {
+            "El proveedor cortó la respuesta por el límite de tokens y no escribió nada. \
+             Prueba con otro modelo en Ajustes → Inteligencia artificial."
+        } else {
+            "El proveedor devolvió una respuesta vacía. Puede estar saturado o haber \
+             rechazado el contenido: prueba otro modelo en Ajustes → Inteligencia artificial."
+        };
+        return Err(AppError::new("AI_EMPTY", message));
     }
 
     Ok(content)
+}
+
+/// Traduce un estado HTTP de error a un `AppError` con código estable.
+fn status_error(status: reqwest::StatusCode, body: &str) -> AppError {
+    let detail = error_detail(body);
+
+    let code = match status.as_u16() {
+        401 | 403 => "INVALID_API_KEY",
+        404 => "MODEL_NOT_FOUND",
+        429 => "RATE_LIMITED",
+        _ => "AI_ERROR",
+    };
+
+    AppError::new(code, format!("El proveedor respondió {status}: {detail}"))
+}
+
+/// Lista los modelos que ofrece el proveedor. Es informativa: sirve para
+/// elegir uno que responda, no para habilitar nada.
+pub async fn list_models(base_url: &str, api_key: &str) -> Result<Vec<AiModelInfo>, AppError> {
+    let url = format!("{}/models", base_url.trim().trim_end_matches('/'));
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent("DrakoDesk/0.1")
+        .build()
+        .map_err(|err| {
+            AppError::new(
+                "HTTP_CLIENT",
+                format!("No se pudo preparar la conexión: {err}"),
+            )
+        })?;
+
+    let response = client
+        .get(&url)
+        .bearer_auth(api_key)
+        .send()
+        .await
+        .map_err(|err| {
+            if err.is_timeout() {
+                return AppError::new(
+                    "AI_TIMEOUT",
+                    "El proveedor tardó demasiado en listar los modelos.",
+                );
+            }
+            AppError::new(
+                "AI_UNREACHABLE",
+                format!("No se pudo contactar con el proveedor: {}", describe(&err)),
+            )
+        })?;
+
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        return Err(status_error(status, &body));
+    }
+
+    Ok(parse_models(&body))
+}
+
+/// Acepta el formato OpenAI (`{"data":[{"id":…}]}`) y el nativo de Gemini
+/// (`{"models":[{"name":"models/…"}]}`). Devuelve la lista ordenada y sin
+/// duplicados.
+fn parse_models(body: &str) -> Vec<AiModelInfo> {
+    let Ok(parsed) = serde_json::from_str::<Value>(body) else {
+        return Vec::new();
+    };
+
+    let items = parsed
+        .get("data")
+        .or_else(|| parsed.get("models"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut models: Vec<AiModelInfo> = items
+        .iter()
+        .filter_map(|item| {
+            let raw = item
+                .get("id")
+                .or_else(|| item.get("name"))
+                .and_then(Value::as_str)?;
+            let id = raw.strip_prefix("models/").unwrap_or(raw).trim();
+            if id.is_empty() {
+                return None;
+            }
+            Some(AiModelInfo { id: id.to_string() })
+        })
+        .collect();
+
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    models
+}
+
+/// Prueba mínima de un modelo: confirma que responde de verdad y cuánto
+/// tarda. La latencia incluye la ida y vuelta completa.
+pub async fn probe_model(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+) -> Result<(u64, String), AppError> {
+    let started = Instant::now();
+
+    let messages = vec![json!({
+        "role": "user",
+        "content": "Responde únicamente con la palabra ok, sin explicaciones."
+    })];
+
+    let reply = send_chat(base_url, api_key, model, messages, 45).await?;
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    Ok((latency_ms, reply.chars().take(120).collect()))
 }
 
 /// Petición de transcripción. Reutiliza el modelo, la URL y la clave ya
@@ -270,6 +386,15 @@ pub async fn transcribe_audio(request: AudioRequest<'_>) -> Result<String, AppEr
     )
     .await
     .map_err(|err| {
+        // Un contenido vacío en dictado significa que el modelo no escribió
+        // nada para este audio: se dice sin hablar de claves ni de conexión.
+        if err.code == "AI_EMPTY" {
+            return AppError::new(
+                "AI_EMPTY",
+                "El proveedor no devolvió texto para este audio. Puedes reintentar o probar \
+                 otro modelo en Ajustes → Inteligencia artificial.",
+            );
+        }
         // Un 400 por audio suele significar que el modelo elegido no admite
         // voz. Conviene decirlo sin obligar a interpretar el JSON del error.
         if err.code == "AI_ERROR" && err.message.to_lowercase().contains("audio") {
@@ -338,7 +463,7 @@ pub(crate) fn base64_encode(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{base64_encode, clean_transcript, error_detail};
+    use super::{base64_encode, clean_transcript, error_detail, parse_models};
 
     #[test]
     fn codifica_base64_con_relleno() {
@@ -372,5 +497,25 @@ mod tests {
     #[test]
     fn conserva_el_texto_si_no_es_json() {
         assert_eq!(error_detail("texto plano del servidor"), "texto plano del servidor");
+    }
+
+    #[test]
+    fn lista_modelos_en_formato_openai_sin_duplicados() {
+        let body = r#"{"data":[{"id":"modelo-b"},{"id":"modelo-a"},{"id":"modelo-a"}]}"#;
+        let ids: Vec<String> = parse_models(body).into_iter().map(|item| item.id).collect();
+        assert_eq!(ids, vec!["modelo-a", "modelo-b"]);
+    }
+
+    #[test]
+    fn lista_modelos_en_formato_gemini() {
+        let body = r#"{"models":[{"name":"models/gemini-3.5-flash"},{"name":"models/gemini-3.1-flash-lite"}]}"#;
+        let ids: Vec<String> = parse_models(body).into_iter().map(|item| item.id).collect();
+        assert_eq!(ids, vec!["gemini-3.1-flash-lite", "gemini-3.5-flash"]);
+    }
+
+    #[test]
+    fn una_lista_ilegible_no_rompe_la_prueba() {
+        assert!(parse_models("no es json").is_empty());
+        assert!(parse_models(r#"{"data":[]}"#).is_empty());
     }
 }
