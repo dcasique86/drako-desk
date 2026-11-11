@@ -8,11 +8,12 @@ use crate::error::AppError;
 pub const DEFAULT_AI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_AI_MODEL: &str = "gpt-4o-mini";
 
-pub const PERMISSION_KEYS: [&str; 5] = [
+pub const PERMISSION_KEYS: [&str; 6] = [
     "pc.system_info",
     "pc.read_files",
     "pc.open_paths",
     "pc.launch_apps",
+    "pc.microphone",
     "actions.without_confirmation",
 ];
 
@@ -162,7 +163,7 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
 fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
     let now = now_iso();
 
-    let defaults: [(&str, &str); 9] = [
+    let defaults: [(&str, &str); 12] = [
         ("ai.provider", "none"),
         ("ai.baseUrl", DEFAULT_AI_BASE_URL),
         ("ai.model", DEFAULT_AI_MODEL),
@@ -172,6 +173,10 @@ fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
         ("island.enabled", "1"),
         ("island.digest.enabled", "1"),
         ("app.closeBehavior", "keep-island"),
+        // La lectura en voz alta siempre empieza apagada y solo habla a petición.
+        ("voice.tts.enabled", "0"),
+        ("voice.tts.voice", ""),
+        ("voice.maxSeconds", "60"),
     ];
 
     for (key, value) in defaults {
@@ -256,6 +261,7 @@ mod tests {
 
         assert!(is_granted(&conn, "pc.system_info").expect("permiso"));
         assert!(!is_granted(&conn, "pc.read_files").expect("permiso"));
+        assert!(!is_granted(&conn, "pc.microphone").expect("permiso"));
         assert_eq!(
             get_setting(&conn, "ai.provider")
                 .expect("ajuste")

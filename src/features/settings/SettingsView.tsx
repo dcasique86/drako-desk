@@ -21,6 +21,7 @@ import {
   permissionsApi,
   setAutostart,
   settingsApi,
+  voiceApi,
 } from "@/lib/bridge";
 import { PERMISSION_DEFINITIONS } from "@/lib/permissions";
 import { formatDateTime, formatFullDate, todayKey } from "@/lib/time";
@@ -30,13 +31,19 @@ import type {
   MemoryKind,
   PermissionKey,
   SystemInfo,
+  VoiceOption,
 } from "@/lib/types";
 
-type Tab = "general" | "ai" | "memory" | "permissions" | "data";
+type Tab = "general" | "ai" | "voice" | "memory" | "permissions" | "data";
 
-const TABS: { id: Tab; label: string; icon: "settings" | "sparkles" | "brain" | "shield" | "memory" }[] = [
+const TABS: {
+  id: Tab;
+  label: string;
+  icon: "settings" | "sparkles" | "mic" | "brain" | "shield" | "memory";
+}[] = [
   { id: "general", label: "General", icon: "settings" },
   { id: "ai", label: "Inteligencia artificial", icon: "sparkles" },
+  { id: "voice", label: "Voz", icon: "mic" },
   { id: "memory", label: "Memoria", icon: "brain" },
   { id: "permissions", label: "Permisos", icon: "shield" },
   { id: "data", label: "Datos", icon: "memory" },
@@ -53,6 +60,8 @@ const ISLAND_KEY = "island.enabled";
 const CLOSE_BEHAVIOR_KEY = "app.closeBehavior";
 const MEMORY_EXTRACTION_KEY = "ai.memoryExtraction";
 const DIGEST_KEY = "island.digest.enabled";
+const TTS_ENABLED_KEY = "voice.tts.enabled";
+const TTS_VOICE_KEY = "voice.tts.voice";
 
 const MEMORY_KINDS: { value: MemoryKind; label: string; hint: string }[] = [
   { value: "preference", label: "Preferencia", hint: "Gustos y forma de trabajar" },
@@ -89,6 +98,8 @@ export function SettingsView() {
   const [cleaningMemories, setCleaningMemories] = useState(false);
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
   const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [voiceSpeaking, setVoiceSpeaking] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const confirm = useConfirm();
@@ -136,6 +147,41 @@ export function SettingsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Las voces de Windows se consultan solo al abrir la pestaña de voz:
+  // lanzar PowerShell en cada visita a Ajustes no aporta nada.
+  useEffect(() => {
+    if (tab !== "voice" || !isDesktop) return;
+    let alive = true;
+    voiceApi
+      .voices()
+      .then((list) => {
+        if (alive) setVoices(list);
+      })
+      .catch(() => {
+        if (alive) setVoices([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [tab]);
+
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void voiceApi
+      .onSpeechEnded(() => {
+        if (alive) setVoiceSpeaking(false);
+      })
+      .then((off) => {
+        if (alive) unlisten = off;
+        else off();
+      });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, []);
+
   const density = settings[DENSITY_KEY] ?? "comfortable";
 
   useEffect(() => {
@@ -158,6 +204,9 @@ export function SettingsView() {
   const exitOnClose = (settings[CLOSE_BEHAVIOR_KEY] ?? "keep-island") === "exit";
   const memoryExtractionEnabled = (settings[MEMORY_EXTRACTION_KEY] ?? "1") !== "0";
   const digestEnabled = (settings[DIGEST_KEY] ?? "1") !== "0";
+  const ttsEnabled = (settings[TTS_ENABLED_KEY] ?? "0") !== "0";
+  const ttsVoice = settings[TTS_VOICE_KEY] ?? "";
+  const micPermission = Boolean(permissions["pc.microphone"]);
 
   const pendingMemories = memories.filter((memory) => memory.status === "pending");
   const confirmedMemories = memories.filter((memory) => memory.status !== "pending");
@@ -209,6 +258,63 @@ export function SettingsView() {
       setSettings((current) => ({ ...current, [DIGEST_KEY]: previous }));
       toast.push(
         err instanceof AppError ? err.message : "No se pudo cambiar el resumen",
+        "danger",
+      );
+    }
+  };
+
+  const toggleTts = async (enabled: boolean) => {
+    const previous = settings[TTS_ENABLED_KEY] ?? "0";
+    const value = enabled ? "1" : "0";
+    setSettings((current) => ({ ...current, [TTS_ENABLED_KEY]: value }));
+    try {
+      await settingsApi.set(TTS_ENABLED_KEY, value);
+      toast.push(
+        enabled
+          ? "Las respuestas mostrarán el botón «Escuchar»"
+          : "Lectura en voz alta desactivada",
+        "success",
+      );
+    } catch (err) {
+      setSettings((current) => ({ ...current, [TTS_ENABLED_KEY]: previous }));
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo cambiar la lectura",
+        "danger",
+      );
+    }
+  };
+
+  const changeTtsVoice = async (name: string) => {
+    const previous = settings[TTS_VOICE_KEY] ?? "";
+    setSettings((current) => ({ ...current, [TTS_VOICE_KEY]: name }));
+    try {
+      await settingsApi.set(TTS_VOICE_KEY, name);
+    } catch (err) {
+      setSettings((current) => ({ ...current, [TTS_VOICE_KEY]: previous }));
+      toast.push(err instanceof AppError ? err.message : "No se pudo cambiar la voz", "danger");
+    }
+  };
+
+  const testVoice = async () => {
+    if (voiceSpeaking) {
+      setVoiceSpeaking(false);
+      try {
+        await voiceApi.stopSpeaking();
+      } catch {
+        // Detener nunca debe convertirse en un error visible.
+      }
+      return;
+    }
+
+    setVoiceSpeaking(true);
+    try {
+      await voiceApi.speak(
+        "Hola, soy Drako. Así suena mi voz cuando leo tus respuestas.",
+      );
+    } catch (err) {
+      setVoiceSpeaking(false);
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo reproducir la voz",
         "danger",
       );
     }
@@ -697,6 +803,111 @@ export function SettingsView() {
                     <li>No se envían archivos de tu equipo ni datos del sistema.</li>
                     <li>Sin clave configurada, el chat se queda en silencio: no hay respuestas simuladas.</li>
                   </ul>
+                </Section>
+              </div>
+            ) : null}
+
+            {tab === "voice" ? (
+              <div className="settings-stack">
+                <Section
+                  title="Dictado por voz"
+                  description="Habla en lugar de escribir. Tú decides cuándo se enciende el micrófono."
+                  action={
+                    <Badge
+                      tone={micPermission ? "success" : "warning"}
+                      icon={micPermission ? "check" : "lock"}
+                    >
+                      {micPermission ? "Permitido" : "Bloqueado"}
+                    </Badge>
+                  }
+                >
+                  <Switch
+                    label="Permitir el uso del micrófono"
+                    description="Sin este permiso, el botón del micrófono no abre el dispositivo. Drako nunca activa el micrófono al iniciar."
+                    risk="medium"
+                    checked={micPermission}
+                    onChange={(checked) => void togglePermission("pc.microphone", checked)}
+                  />
+
+                  <ul className="plain-list">
+                    <li>
+                      Pulsas el micrófono, hablas y vuelves a pulsar para detener. La grabación se
+                      corta sola a los 60 segundos.
+                    </li>
+                    <li>
+                      Al detener, el audio se envía al proveedor de IA configurado para
+                      transcribirlo. Es la única conexión externa del dictado.
+                    </li>
+                    <li>
+                      El audio nunca se escribe en disco. Se borra de la memoria al transcribirlo,
+                      al cancelar o al cerrar la aplicación.
+                    </li>
+                    <li>
+                      La transcripción se inserta en el borrador: revísala antes de enviarla. Si el
+                      proveedor falla, el borrador no se toca y puedes reintentar sin volver a
+                      grabar.
+                    </li>
+                  </ul>
+
+                  <p className="section-note tight">
+                    Límite: 20 dictados por hora y 100 al día. El micrófono y la lectura en voz alta
+                    son independientes: si uno falla, el otro sigue funcionando.
+                  </p>
+                </Section>
+
+                <Section
+                  title="Lectura en voz alta"
+                  description="Drako puede leer sus respuestas con la voz integrada de Windows. Solo cuando se lo pidas."
+                >
+                  <Switch
+                    label="Mostrar «Escuchar» en las respuestas"
+                    description="Apagado por defecto. Cada respuesta muestra un botón «Escuchar» y puedes detener la lectura en cualquier momento."
+                    checked={ttsEnabled}
+                    onChange={(checked) => void toggleTts(checked)}
+                  />
+
+                  <Field
+                    label="Voz"
+                    htmlFor="tts-voice"
+                    hint={
+                      voices.length === 0
+                        ? "No se encontraron voces instaladas en Windows."
+                        : "Se usa SAPI, el motor de voz integrado de Windows. No hay ventanas visibles."
+                    }
+                  >
+                    <select
+                      id="tts-voice"
+                      className="input select"
+                      value={ttsVoice}
+                      disabled={!ttsEnabled || voices.length === 0}
+                      onChange={(event) => void changeTtsVoice(event.target.value)}
+                    >
+                      <option value="">Voz predeterminada del sistema</option>
+                      {voices.map((voice) => (
+                        <option key={voice.name} value={voice.name}>
+                          {voice.name}
+                          {voice.culture ? ` · ${voice.culture}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+
+                  <div className="form-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={voiceSpeaking ? "stop" : "play"}
+                      onClick={() => void testVoice()}
+                      disabled={!ttsEnabled}
+                    >
+                      {voiceSpeaking ? "Detener prueba" : "Probar voz"}
+                    </Button>
+                  </div>
+
+                  <p className="section-note tight">
+                    La reproducción usa un proceso oculto de Windows: nunca aparece una ventana. Un
+                    fallo de voz no afecta al chat ni al dictado.
+                  </p>
                 </Section>
               </div>
             ) : null}

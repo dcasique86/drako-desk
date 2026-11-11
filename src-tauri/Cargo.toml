@@ -27,6 +27,7 @@ keyring = { version = "3", features = ["windows-native"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 sysinfo = "0.33"
 dirs = "6"
+cpal = "0.17.1"
 
 [profile.dev]
 # Equipo modesto (8 GB): compilación más ligera y sin LTO.

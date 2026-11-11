@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 use crate::error::AppError;
 use crate::models::ActionProposal;
+use crate::voice::{TtsState, VoiceState};
 
 const PROPOSAL_TTL_MINUTES: i64 = 10;
 const EXTRACTION_PER_HOUR: u32 = 40;
@@ -127,6 +128,10 @@ pub struct AppState {
     pub db: Mutex<Connection>,
     pub db_path: String,
     pub data_dir: String,
+    /// Dictado y lectura en voz alta. Son estados independientes: un fallo
+    /// de transcripción nunca afecta a la reproducción y viceversa.
+    pub voice: VoiceState,
+    pub tts: TtsState,
     proposals: Mutex<ProposalStore>,
     extraction_budget: Mutex<ExtractionBudget>,
 }
@@ -137,6 +142,8 @@ impl AppState {
             db: Mutex::new(conn),
             db_path,
             data_dir,
+            voice: VoiceState::new(),
+            tts: TtsState::new(),
             proposals: Mutex::new(ProposalStore::default()),
             extraction_budget: Mutex::new(ExtractionBudget::new(Utc::now())),
         }

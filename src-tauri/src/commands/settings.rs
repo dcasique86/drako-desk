@@ -10,7 +10,7 @@ use crate::models::{AiConfig, AiConfigInput};
 use crate::state::AppState;
 
 const ALLOWED_PROVIDERS: [&str; 3] = ["openai", "compatible", "none"];
-const EDITABLE_KEYS: [&str; 9] = [
+const EDITABLE_KEYS: [&str; 12] = [
     "ai.provider",
     "ai.model",
     "ai.baseUrl",
@@ -20,6 +20,9 @@ const EDITABLE_KEYS: [&str; 9] = [
     "island.enabled",
     "island.digest.enabled",
     "app.closeBehavior",
+    "voice.tts.enabled",
+    "voice.tts.voice",
+    "voice.maxSeconds",
 ];
 
 #[tauri::command]
@@ -62,6 +65,22 @@ pub fn settings_set(
     }
     if key == "app.closeBehavior" && value != "keep-island" && value != "exit" {
         return Err(AppError::invalid("Comportamiento de cierre no válido."));
+    }
+    if key == "voice.tts.enabled" && value != "0" && value != "1" {
+        return Err(AppError::invalid("Valor no válido para la lectura en voz alta."));
+    }
+    if key == "voice.tts.voice" && value.chars().count() > 200 {
+        return Err(AppError::invalid("El nombre de la voz es demasiado largo."));
+    }
+    if key == "voice.maxSeconds" {
+        let seconds = value
+            .parse::<u32>()
+            .map_err(|_| AppError::invalid("La duración máxima debe ser un número entero."))?;
+        if !(5..=60).contains(&seconds) {
+            return Err(AppError::invalid(
+                "La duración máxima del dictado debe estar entre 5 y 60 segundos.",
+            ));
+        }
     }
 
     {

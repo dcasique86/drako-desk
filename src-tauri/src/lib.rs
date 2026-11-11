@@ -7,6 +7,7 @@ mod island;
 mod models;
 mod state;
 mod validation;
+mod voice;
 
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
@@ -153,6 +154,14 @@ pub fn run() {
             commands::settings::ai_key_clear,
             commands::permissions::permissions_list,
             commands::permissions::permissions_set,
+            commands::voice::voice_status,
+            commands::voice::voice_start,
+            commands::voice::voice_stop,
+            commands::voice::voice_cancel,
+            commands::voice::voice_transcribe,
+            commands::voice::voice_speak,
+            commands::voice::voice_stop_speaking,
+            commands::voice::voice_voices,
             commands::pc::pc_system_info,
             commands::pc::pc_roots,
             commands::pc::pc_list_dir,

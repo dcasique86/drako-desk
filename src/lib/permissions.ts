@@ -32,6 +32,14 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     requiresConfirmation: true,
   },
   {
+    key: "pc.microphone",
+    label: "Usar el micrófono",
+    description:
+      "Permite grabar tu voz cuando pulses el micrófono del chat. El audio se envía al proveedor de IA para transcribirlo y nunca se guarda en disco.",
+    risk: "medium",
+    requiresConfirmation: true,
+  },
+  {
     key: "actions.without_confirmation",
     label: "Actuar sin confirmación",
     description:

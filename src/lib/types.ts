@@ -285,7 +285,59 @@ export type PermissionKey =
   | "pc.read_files"
   | "pc.open_paths"
   | "pc.launch_apps"
+  | "pc.microphone"
   | "actions.without_confirmation";
+
+/* ------------------------------------------------------------------ */
+/* Voz                                                                */
+/* ------------------------------------------------------------------ */
+
+export type VoicePhase = "idle" | "recording" | "processing";
+
+export interface VoiceStatus {
+  phase: VoicePhase;
+  elapsedMs: number;
+  maxSeconds: number;
+  /** Hay un clip en memoria pendiente de transcribir o reintentar. */
+  hasClip: boolean;
+  session: number;
+}
+
+export interface VoiceLevelEvent {
+  session: number;
+  /** Nivel normalizado 0–1 para el medidor. */
+  level: number;
+  elapsedMs: number;
+}
+
+export type VoiceStopReason = "manual" | "timeout" | "cancelled" | "error" | string;
+
+export interface VoiceStoppedEvent {
+  session: number;
+  reason: VoiceStopReason;
+  status: VoiceStatus;
+}
+
+export interface VoiceErrorEvent {
+  session: number;
+  code: string;
+  message: string;
+}
+
+export interface SpeechEndedEvent {
+  generation: number;
+  error: string | null;
+}
+
+export interface Transcription {
+  text: string;
+}
+
+export interface VoiceOption {
+  name: string;
+  culture: string;
+  gender: string;
+}
 
 export interface PermissionDefinition {
   key: PermissionKey;

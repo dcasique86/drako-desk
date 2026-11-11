@@ -9,8 +9,15 @@ import {
   isDesktop,
   memoryApi,
   settingsApi,
+  voiceApi,
 } from "@/lib/bridge";
-import type { AiConfig, ChatMessage, Conversation, Memory } from "@/lib/types";
+import type {
+  AiConfig,
+  ChatMessage,
+  Conversation,
+  Memory,
+  VoicePhase,
+} from "@/lib/types";
 import { formatTime, greeting, relativeTime } from "@/lib/time";
 import type { ViewId } from "@/app/navigation";
 
@@ -26,6 +33,13 @@ const MEMORY_KIND_LABEL: Record<string, string> = {
   fact: "Dato",
   temporary: "Temporal",
 };
+
+function formatVoiceTime(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
 
 export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -43,8 +57,25 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
   } | null>(null);
   const [memoryBusy, setMemoryBusy] = useState<string | null>(null);
 
+  // Dictado: el estado real vive en Rust; aquí solo se refleja.
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>("idle");
+  const [voiceElapsed, setVoiceElapsed] = useState(0);
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceMax, setVoiceMax] = useState(60);
+  const [voiceError, setVoiceError] = useState<AppError | null>(null);
+  const [pendingClip, setPendingClip] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+
+  // Lectura en voz alta: independiente del dictado.
+  const [ttsEnabled, setTtsEnabled] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const voiceSession = useRef(0);
+  const voicePhaseRef = useRef<VoicePhase>("idle");
+  const transcribingRef = useRef(false);
+  const finishVoiceRef = useRef<() => Promise<void>>(async () => {});
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -66,11 +97,28 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     setMessages(await chatApi.messages(conversationId));
   }, []);
 
+  const loadVoicePreferences = useCallback(async () => {
+    try {
+      const [all, status] = await Promise.all([settingsApi.all(), voiceApi.status()]);
+      setTtsEnabled((all["voice.tts.enabled"] ?? "0") !== "0");
+      voiceSession.current = status.session;
+      setVoiceMax(status.maxSeconds);
+      setVoicePhase(status.phase);
+      setPendingClip(status.hasClip);
+    } catch {
+      // La voz es opcional: un fallo aquí no debe romper el chat.
+    }
+  }, []);
+
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
-        const [list] = await Promise.all([loadConversations(), loadConfig()]);
+        const [list] = await Promise.all([
+          loadConversations(),
+          loadConfig(),
+          loadVoicePreferences(),
+        ]);
         if (!alive) return;
         if (list[0]) {
           setActiveId(list[0].id);
@@ -117,6 +165,92 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     return () => {
       alive = false;
       unlisten?.();
+    };
+  }, []);
+
+  // Eventos del dictado. El backend es la fuente de verdad: aquí solo se
+  // refleja el nivel, el final (incluida la parada automática a los 60 s) y
+  // los errores del micrófono.
+  useEffect(() => {
+    let alive = true;
+    const unlisteners: (() => void)[] = [];
+    const attach = (subscription: Promise<() => void>) => {
+      void subscription.then((off) => {
+        if (alive) unlisteners.push(off);
+        else off();
+      });
+    };
+
+    attach(
+      voiceApi.onLevel((event) => {
+        if (event.session !== voiceSession.current) return;
+        setVoiceElapsed(event.elapsedMs);
+        setVoiceLevel(event.level);
+      }),
+    );
+
+    attach(
+      voiceApi.onStopped((event) => {
+        if (event.session !== voiceSession.current) return;
+        setVoiceMax(event.status.maxSeconds);
+        setPendingClip(event.status.hasClip);
+
+        if (event.reason === "cancelled" || event.reason === "error") {
+          setVoicePhase("idle");
+          setVoiceElapsed(0);
+          setVoiceLevel(0);
+          return;
+        }
+
+        // El tope de 60 s detiene la grabación sola: hay que transcribir
+        // igual que si el usuario hubiera pulsado detener.
+        if (event.reason === "timeout" && voicePhaseRef.current === "recording") {
+          setVoicePhase("processing");
+          setVoiceLevel(0);
+          void finishVoiceRef.current();
+        }
+      }),
+    );
+
+    attach(
+      voiceApi.onError((event) => {
+        if (event.session !== voiceSession.current) return;
+        setVoicePhase("idle");
+        setVoiceLevel(0);
+        setVoiceError(new AppError(event.code, event.message));
+      }),
+    );
+
+    attach(
+      voiceApi.onSpeechEnded((event) => {
+        setSpeakingId(null);
+        if (event.error) toast.push(event.error, "danger");
+      }),
+    );
+
+    return () => {
+      alive = false;
+      for (const off of unlisteners) off();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    voicePhaseRef.current = voicePhase;
+  }, [voicePhase]);
+
+  useEffect(() => {
+    transcribingRef.current = transcribing;
+  }, [transcribing]);
+
+  // Al salir del chat, el micrófono se cierra y la voz se detiene. Un clip
+  // pendiente de reintentar se conserva en memoria (nunca en disco).
+  useEffect(() => {
+    return () => {
+      if (voicePhaseRef.current === "recording") {
+        void voiceApi.cancel().catch(() => undefined);
+      }
+      void voiceApi.stopSpeaking().catch(() => undefined);
     };
   }, []);
 
@@ -227,6 +361,181 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     }
   };
 
+  /* -------------------------- Dictado -------------------------- */
+
+  const runTranscription = useCallback(async () => {
+    if (transcribingRef.current) return;
+    transcribingRef.current = true;
+    setTranscribing(true);
+    setVoiceError(null);
+
+    try {
+      const result = await voiceApi.transcribe();
+      const text = result.text.trim();
+
+      if (!text) {
+        setVoiceError(
+          new AppError("AI_EMPTY", "No se entendió el audio. Prueba a hablar más cerca del micrófono."),
+        );
+        setPendingClip(false);
+      } else {
+        // La transcripción se inserta en el borrador; nunca se envía sola.
+        setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
+        setPendingClip(false);
+        window.requestAnimationFrame(() => {
+          const node = textareaRef.current;
+          if (!node) return;
+          node.style.height = "auto";
+          node.style.height = `${Math.min(node.scrollHeight, 180)}px`;
+          node.focus();
+        });
+      }
+    } catch (err) {
+      const appError =
+        err instanceof AppError
+          ? err
+          : new AppError("VOICE_ERROR", "No se pudo transcribir el audio.");
+      setVoiceError(appError);
+      // El backend conserva el clip si el fallo fue del proveedor o de red.
+      setPendingClip(appError.code !== "VOICE_NO_AUDIO");
+    } finally {
+      transcribingRef.current = false;
+      setTranscribing(false);
+      setVoicePhase("idle");
+    }
+  }, []);
+
+  const finishVoice = useCallback(async () => {
+    if (voicePhaseRef.current !== "recording") return;
+    voicePhaseRef.current = "processing";
+    setVoicePhase("processing");
+    setVoiceLevel(0);
+
+    let status: Awaited<ReturnType<typeof voiceApi.stop>> | null = null;
+    try {
+      status = await voiceApi.stop();
+    } catch (err) {
+      // Una parada automática pudo ganar la carrera: seguimos igualmente.
+      if (err instanceof AppError && err.code !== "VOICE_NOT_RECORDING") {
+        setVoiceError(err);
+        setVoicePhase("idle");
+        return;
+      }
+    }
+
+    // Si la captura falló (micrófono desconectado, audio vacío…) no hay clip
+    // que transcribir: se conserva el error real en lugar de sustituirlo.
+    if (status && !status.hasClip) {
+      setPendingClip(false);
+      setVoicePhase("idle");
+      setVoiceLevel(0);
+      return;
+    }
+
+    await runTranscription();
+  }, [runTranscription]);
+
+  useEffect(() => {
+    finishVoiceRef.current = finishVoice;
+  }, [finishVoice]);
+
+  const startVoice = async () => {
+    if (voicePhase !== "idle" || transcribing) return;
+    setVoiceError(null);
+
+    if (!isDesktop) {
+      setVoiceError(
+        new AppError("NOT_DESKTOP", "El dictado necesita la aplicación de escritorio."),
+      );
+      return;
+    }
+    if (!config?.hasKey || config.provider === "none") {
+      setVoiceError(
+        new AppError(
+          "NO_PROVIDER",
+          "El dictado necesita un proveedor de IA configurado. Ve a Ajustes → Inteligencia artificial.",
+        ),
+      );
+      return;
+    }
+
+    // Una grabación nueva descarta el clip pendiente: se pide permiso antes
+    // para no perder audio que el usuario quizá quería reintentar.
+    if (pendingClip) {
+      const confirmed = await confirm({
+        title: "¿Descartar el audio pendiente?",
+        description:
+          "Hay una grabación sin transcribir. Si empiezas otra, ese audio se borrará de la memoria y no se podrá recuperar.",
+        confirmLabel: "Grabar de nuevo",
+        tone: "danger",
+      });
+      if (!confirmed) return;
+    }
+
+    try {
+      const status = await voiceApi.start();
+      voiceSession.current = status.session;
+      setVoiceMax(status.maxSeconds);
+      setVoiceElapsed(0);
+      setVoiceLevel(0);
+      setPendingClip(false);
+      setVoicePhase("recording");
+    } catch (err) {
+      setVoiceError(
+        err instanceof AppError
+          ? err
+          : new AppError("VOICE_ERROR", "No se pudo iniciar la grabación."),
+      );
+    }
+  };
+
+  const toggleVoice = () => {
+    if (voicePhase === "recording") void finishVoice();
+    else if (voicePhase === "idle") void startVoice();
+  };
+
+  const cancelVoice = async () => {
+    try {
+      await voiceApi.cancel();
+    } catch {
+      // El estado local manda aunque el backend ya estuviera libre.
+    }
+    setVoicePhase("idle");
+    setVoiceElapsed(0);
+    setVoiceLevel(0);
+    setPendingClip(false);
+    setVoiceError(null);
+  };
+
+  /* ---------------------- Lectura en voz alta ---------------------- */
+
+  const stopSpeaking = async () => {
+    setSpeakingId(null);
+    try {
+      await voiceApi.stopSpeaking();
+    } catch {
+      // Detener nunca debe mostrar un error: la prioridad es el silencio.
+    }
+  };
+
+  const toggleSpeak = async (message: ChatMessage) => {
+    if (speakingId === message.id) {
+      await stopSpeaking();
+      return;
+    }
+
+    setSpeakingId(message.id);
+    try {
+      await voiceApi.speak(message.content);
+    } catch (err) {
+      setSpeakingId(null);
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo leer el mensaje",
+        "danger",
+      );
+    }
+  };
+
   const startNewConversation = () => {
     setActiveId(null);
     setMessages([]);
@@ -320,6 +629,11 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
             <span>{providerLabel}</span>
             <span className="model-dot" />
           </button>
+          {speakingId ? (
+            <Button variant="ghost" icon="stop" size="sm" onClick={() => void stopSpeaking()}>
+              Detener voz
+            </Button>
+          ) : null}
           <Button variant="ghost" icon="clock" size="sm" onClick={() => setHistoryOpen((open) => !open)}>
             Historial
           </Button>
@@ -411,6 +725,17 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
                   </div>
                   <div className="message-body selectable">{message.content}</div>
                   <div className="message-tools">
+                    {message.role === "assistant" && ttsEnabled ? (
+                      <button
+                        type="button"
+                        className="message-tool is-voice"
+                        data-active={speakingId === message.id}
+                        onClick={() => void toggleSpeak(message)}
+                      >
+                        <Icon name={speakingId === message.id ? "stop" : "volume"} size={12} />
+                        {speakingId === message.id ? "Detener" : "Escuchar"}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="message-tool"
@@ -532,6 +857,105 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
           </div>
         ) : null}
 
+        {voicePhase === "recording" || (voicePhase === "processing" && !transcribing) ? (
+          <div className="voice-panel animate-in" data-state={voicePhase}>
+            <span className="voice-pulse" aria-hidden="true" />
+            <div className="voice-panel-copy">
+              <strong>{voicePhase === "recording" ? "Grabando…" : "Preparando el audio…"}</strong>
+              <span>
+                {voicePhase === "recording"
+                  ? `Al detener, el audio se envía a ${providerLabel} para transcribirlo. No se guarda en disco.`
+                  : "Un momento."}
+              </span>
+            </div>
+            <div className="voice-meter" aria-hidden="true">
+              <span style={{ width: `${Math.round(voiceLevel * 100)}%` }} />
+            </div>
+            <span className="voice-timer">
+              {formatVoiceTime(voiceElapsed)} / {formatVoiceTime(voiceMax * 1000)}
+            </span>
+            <IconButton
+              icon="x"
+              label="Cancelar grabación"
+              size={14}
+              onClick={() => void cancelVoice()}
+            />
+          </div>
+        ) : null}
+
+        {transcribing ? (
+          <div className="voice-panel animate-in" data-state="processing">
+            <Spinner size={14} />
+            <div className="voice-panel-copy">
+              <strong>Transcribiendo…</strong>
+              <span>
+                El audio se está enviando a {providerLabel}. Se borrará de la memoria al terminar.
+              </span>
+            </div>
+          </div>
+        ) : null}
+
+        {voiceError ? (
+          <div className="inline-alert">
+            <Icon name="alert" size={15} />
+            <div className="grow">{voiceError.message}</div>
+            {voiceError.code === "PERMISSION_DENIED" ? (
+              <button
+                type="button"
+                className="inline-alert-action"
+                onClick={() => onNavigate("settings")}
+              >
+                Activar micrófono
+              </button>
+            ) : null}
+            {pendingClip && voiceError.code !== "PERMISSION_DENIED" ? (
+              <button
+                type="button"
+                className="inline-alert-action"
+                onClick={() => void runTranscription()}
+              >
+                Reintentar
+              </button>
+            ) : null}
+            {pendingClip ? (
+              <button
+                type="button"
+                className="inline-alert-action"
+                onClick={() => void cancelVoice()}
+              >
+                Descartar audio
+              </button>
+            ) : null}
+            <IconButton
+              icon="x"
+              label="Descartar aviso"
+              size={14}
+              onClick={() => setVoiceError(null)}
+            />
+          </div>
+        ) : null}
+
+        {pendingClip && !voiceError && !transcribing ? (
+          <div className="inline-hint">
+            <Icon name="mic" size={14} />
+            <span className="grow">Hay un audio pendiente de transcribir.</span>
+            <button
+              type="button"
+              className="inline-alert-action"
+              onClick={() => void runTranscription()}
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              className="inline-alert-action"
+              onClick={() => void cancelVoice()}
+            >
+              Descartar
+            </button>
+          </div>
+        ) : null}
+
         <div className="composer">
           <textarea
             ref={textareaRef}
@@ -555,10 +979,35 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
               <span className="composer-hint">
                 <Icon name="command" size={12} /> Enter envía · Shift+Enter salto
               </span>
-              <span className="composer-hint is-muted" title="La captura de voz llegará en una fase posterior">
-                <Icon name="mic" size={12} /> Voz: pendiente
-              </span>
+              {ttsEnabled ? (
+                <span className="composer-hint is-muted" title="Lectura en voz alta activada">
+                  <Icon name="volume" size={12} /> Escuchar disponible
+                </span>
+              ) : null}
             </div>
+            <button
+              type="button"
+              className="mic-btn"
+              data-state={voicePhase}
+              onClick={toggleVoice}
+              disabled={transcribing || voicePhase === "processing"}
+              aria-label={voicePhase === "recording" ? "Detener y transcribir" : "Dictar por voz"}
+              title={
+                voicePhase === "recording"
+                  ? "Detener y transcribir"
+                  : "Dictar por voz (el audio se envía al proveedor al detener)"
+              }
+            >
+              {transcribing || voicePhase === "processing" ? (
+                <Spinner size={14} />
+              ) : (
+                <Icon
+                  name={voicePhase === "recording" ? "stop" : "mic"}
+                  size={16}
+                  filled={voicePhase === "recording"}
+                />
+              )}
+            </button>
             <button
               type="button"
               className="send-btn"

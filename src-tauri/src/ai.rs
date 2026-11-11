@@ -113,13 +113,6 @@ fn error_detail(body: &str) -> String {
 /// Llamada real al endpoint compatible con OpenAI Chat Completions.
 /// No hay respuestas de relleno: si el proveedor falla, el error se propaga.
 pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
-    if request.model.trim().is_empty() {
-        return Err(AppError::new(
-            "NO_MODEL",
-            "No hay modelo configurado. Elige uno en Ajustes → Inteligencia artificial.",
-        ));
-    }
-
     let mut messages: Vec<Value> = Vec::with_capacity(request.history.len() + 2);
     messages.push(json!({ "role": "system", "content": request.system_prompt }));
 
@@ -129,12 +122,36 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
 
     messages.push(json!({ "role": "user", "content": request.user_message }));
 
-    let url = format!(
-        "{}/chat/completions",
-        request.base_url.trim().trim_end_matches('/')
-    );
+    send_chat(
+        &request.base_url,
+        &request.api_key,
+        &request.model,
+        messages,
+        request.timeout_secs.unwrap_or(90),
+    )
+    .await
+}
 
-    let timeout = request.timeout_secs.unwrap_or(90).clamp(5, 300);
+/// Envía los mensajes al endpoint y devuelve el texto de la primera elección.
+/// Compartido por el chat y por la transcripción de audio: mismo modelo,
+/// misma URL y misma clave, sin configuración paralela.
+async fn send_chat(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    messages: Vec<Value>,
+    timeout_secs: u64,
+) -> Result<String, AppError> {
+    if model.trim().is_empty() {
+        return Err(AppError::new(
+            "NO_MODEL",
+            "No hay modelo configurado. Elige uno en Ajustes → Inteligencia artificial.",
+        ));
+    }
+
+    let url = format!("{}/chat/completions", base_url.trim().trim_end_matches('/'));
+
+    let timeout = timeout_secs.clamp(5, 300);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout))
         .user_agent("DrakoDesk/0.1")
@@ -148,9 +165,9 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
 
     let response = client
         .post(&url)
-        .bearer_auth(&request.api_key)
+        .bearer_auth(api_key)
         .json(&json!({
-            "model": request.model,
+            "model": model,
             "messages": messages,
         }))
         .send()
@@ -210,9 +227,135 @@ pub async fn complete(request: CompletionRequest) -> Result<String, AppError> {
     Ok(content)
 }
 
+/// Petición de transcripción. Reutiliza el modelo, la URL y la clave ya
+/// configurados para el chat: no hay un segundo modelo ni otra API.
+pub struct AudioRequest<'a> {
+    pub model: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub wav: &'a [u8],
+    pub timeout_secs: u64,
+}
+
+/// Transcribe un WAV mono en memoria. El audio viaja como `input_audio`
+/// (base64) dentro del mismo endpoint de chat completions.
+pub async fn transcribe_audio(request: AudioRequest<'_>) -> Result<String, AppError> {
+    let audio = base64_encode(request.wav);
+
+    let messages = vec![
+        json!({
+            "role": "system",
+            "content": "Eres un transcriptor literal. Devuelves únicamente el texto que se dice \
+                        en el audio, en español, sin comentarios, sin comillas y sin describir \
+                        el sonido. Si no se entiende nada, devuelve una cadena vacía."
+        }),
+        json!({
+            "role": "user",
+            "content": [
+                { "type": "text", "text": "Transcribe este audio palabra por palabra." },
+                {
+                    "type": "input_audio",
+                    "input_audio": { "data": audio, "format": "wav" }
+                }
+            ]
+        }),
+    ];
+
+    let content = send_chat(
+        &request.base_url,
+        &request.api_key,
+        &request.model,
+        messages,
+        request.timeout_secs,
+    )
+    .await
+    .map_err(|err| {
+        // Un 400 por audio suele significar que el modelo elegido no admite
+        // voz. Conviene decirlo sin obligar a interpretar el JSON del error.
+        if err.code == "AI_ERROR" && err.message.to_lowercase().contains("audio") {
+            return AppError::new(
+                "AUDIO_UNSUPPORTED",
+                "El proveedor rechazó el audio. Comprueba que el modelo configurado admite \
+                 entrada de voz.",
+            );
+        }
+        err
+    })?;
+
+    let text = clean_transcript(&content);
+    if text.is_empty() {
+        return Err(AppError::new(
+            "AI_EMPTY",
+            "No se pudo entender el audio. Prueba a hablar más cerca del micrófono.",
+        ));
+    }
+    Ok(text)
+}
+
+/// Quita etiquetas y comillas que algunos modelos añaden a la transcripción.
+fn clean_transcript(raw: &str) -> String {
+    let mut text = raw.trim();
+    let lower = text.to_lowercase();
+    for prefix in ["transcripción:", "transcripcion:", "texto:"] {
+        if lower.starts_with(prefix) {
+            if let Some(rest) = text.get(prefix.len()..) {
+                text = rest.trim();
+            }
+            break;
+        }
+    }
+    text.trim_matches(['"', '“', '”']).trim().to_string()
+}
+
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Base64 estándar con relleno. Se implementa aquí para no añadir otra
+/// dependencia solo por codificar el audio.
+pub(crate) fn base64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+
+        out.push(BASE64_ALPHABET[(triple >> 18) as usize & 63] as char);
+        out.push(BASE64_ALPHABET[(triple >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            BASE64_ALPHABET[(triple >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            BASE64_ALPHABET[triple as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::error_detail;
+    use super::{base64_encode, clean_transcript, error_detail};
+
+    #[test]
+    fn codifica_base64_con_relleno() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64_encode(&[0xff, 0x00, 0x7f]), "/wB/");
+    }
+
+    #[test]
+    fn limpia_etiquetas_y_comillas() {
+        assert_eq!(clean_transcript("  Hola, ¿qué tal?  "), "Hola, ¿qué tal?");
+        assert_eq!(clean_transcript("Transcripción: Hola."), "Hola.");
+        assert_eq!(clean_transcript("\"Hola.\""), "Hola.");
+    }
 
     #[test]
     fn lee_el_error_envuelto_en_array() {

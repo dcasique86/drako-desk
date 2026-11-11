@@ -30,9 +30,16 @@ import type {
   MemoryPatch,
   NewTask,
   PermissionKey,
+  SpeechEndedEvent,
   SystemInfo,
   Task,
   TaskDraftInput,
+  Transcription,
+  VoiceErrorEvent,
+  VoiceLevelEvent,
+  VoiceOption,
+  VoiceStatus,
+  VoiceStoppedEvent,
 } from "./types";
 import { computeStreak, todayKey, toDayKey } from "./time";
 
@@ -221,6 +228,44 @@ export const permissionsApi = {
 };
 
 /* ------------------------------------------------------------------ */
+/* Voz (dictado y lectura)                                            */
+/* ------------------------------------------------------------------ */
+
+export const voiceApi = {
+  status: () => call<VoiceStatus>("voice_status"),
+  /** Primer clic: empieza a grabar. */
+  start: () => call<VoiceStatus>("voice_start"),
+  /** Segundo clic: detiene y deja el clip listo para transcribir. */
+  stop: () => call<VoiceStatus>("voice_stop"),
+  /** Descarta la grabación o el clip pendiente. */
+  cancel: () => call<VoiceStatus>("voice_cancel"),
+  transcribe: () => call<Transcription>("voice_transcribe"),
+  speak: (text: string) => call<void>("voice_speak", { text }),
+  stopSpeaking: () => call<void>("voice_stop_speaking"),
+  voices: () => call<VoiceOption[]>("voice_voices"),
+  async onLevel(handler: (event: VoiceLevelEvent) => void): Promise<() => void> {
+    if (!isDesktop) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<VoiceLevelEvent>("voice://level", (event) => handler(event.payload));
+  },
+  async onStopped(handler: (event: VoiceStoppedEvent) => void): Promise<() => void> {
+    if (!isDesktop) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<VoiceStoppedEvent>("voice://stopped", (event) => handler(event.payload));
+  },
+  async onError(handler: (event: VoiceErrorEvent) => void): Promise<() => void> {
+    if (!isDesktop) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<VoiceErrorEvent>("voice://error", (event) => handler(event.payload));
+  },
+  async onSpeechEnded(handler: (event: SpeechEndedEvent) => void): Promise<() => void> {
+    if (!isDesktop) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<SpeechEndedEvent>("voice://speech-ended", (event) => handler(event.payload));
+  },
+};
+
+/* ------------------------------------------------------------------ */
 /* Mi PC                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -346,6 +391,7 @@ const PERMISSION_DEFAULTS: Record<PermissionKey, boolean> = {
   "pc.read_files": false,
   "pc.open_paths": false,
   "pc.launch_apps": false,
+  "pc.microphone": false,
   "actions.without_confirmation": false,
 };
 
@@ -358,6 +404,9 @@ const SETTINGS_DEFAULTS: Record<string, string> = {
   "island.enabled": "1",
   "island.digest.enabled": "1",
   "app.closeBehavior": "keep-island",
+  "voice.tts.enabled": "0",
+  "voice.tts.voice": "",
+  "voice.maxSeconds": "60",
 };
 
 function uid(): string {
@@ -834,6 +883,26 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       d.permissions[String(args.key) as PermissionKey] = Boolean(args.granted);
       persist();
       return as(undefined);
+    case "voice_status":
+      return as({
+        phase: "idle",
+        elapsedMs: 0,
+        maxSeconds: 60,
+        hasClip: false,
+        session: 0,
+      });
+    case "voice_voices":
+      return as([] as VoiceOption[]);
+    case "voice_start":
+    case "voice_stop":
+    case "voice_cancel":
+    case "voice_transcribe":
+    case "voice_speak":
+    case "voice_stop_speaking":
+      throw new AppError(
+        "NOT_DESKTOP",
+        "El dictado y la lectura en voz alta necesitan la aplicación de escritorio.",
+      );
     case "pc_system_info":
       return as({
         os: navigator.platform,

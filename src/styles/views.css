@@ -324,6 +324,21 @@
   color: var(--text-secondary);
 }
 
+/* «Escuchar»: mismo tamaño que Copiar, con icono y estado activo visible. */
+.message-tool.is-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.message-tool.is-voice[data-active="true"] {
+  color: var(--accent);
+}
+
+.message-tool.is-voice[data-active="true"]:hover {
+  color: var(--accent-soft);
+}
+
 .message-typing {
   display: flex;
   align-items: center;
@@ -444,6 +459,148 @@
   text-align: center;
   font-size: 10.5px;
   color: var(--text-disabled);
+}
+
+/* ---------------- Voz: dictado ---------------- */
+
+.voice-panel {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 9px 10px 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  animation: fade-up 180ms var(--ease-out) both;
+}
+
+.voice-panel[data-state="recording"] {
+  border-color: rgba(255, 107, 107, 0.28);
+  background: linear-gradient(180deg, rgba(255, 107, 107, 0.07), var(--bg-panel));
+}
+
+.voice-panel-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.voice-panel-copy strong {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.voice-panel-copy span {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+.voice-pulse {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.55);
+  animation: voice-pulse 1.6s var(--ease) infinite;
+}
+
+.voice-panel[data-state="processing"] .voice-pulse {
+  background: var(--accent);
+  animation-duration: 2.2s;
+}
+
+@keyframes voice-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.5);
+    opacity: 1;
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(255, 107, 107, 0);
+    opacity: 0.75;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 107, 107, 0);
+    opacity: 1;
+  }
+}
+
+/* Medidor de nivel: barra fina que sigue el RMS del micrófono. */
+.voice-meter {
+  width: 96px;
+  height: 5px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.voice-meter > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--success), var(--warning) 65%, var(--danger));
+  transition: width 80ms linear;
+}
+
+.voice-timer {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.mic-btn {
+  width: 33px;
+  height: 33px;
+  flex-shrink: 0;
+  border-radius: var(--r-sm);
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  transition:
+    color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.mic-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mic-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mic-btn[data-state="recording"] {
+  color: #fff;
+  background: var(--danger);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 16px -10px var(--danger);
+}
+
+.mic-btn[data-state="processing"] {
+  color: var(--accent);
+  background: var(--accent-ghost);
+}
+
+/* Las acciones dentro de un aviso ámbar deben leerse sobre fondo cálido. */
+.inline-hint .inline-alert-action {
+  color: var(--warning);
+}
+
+.inline-hint .inline-alert-action:hover {
+  color: #ffd98a;
 }
 
 /* ---------------- Tareas ---------------- */
