@@ -6,9 +6,10 @@ interfaz React/TypeScript con CSS propio y almacenamiento local en SQLite.
 > **Estado:** versión inicial funcional (0.1.0). La interfaz, la navegación, las
 > tareas, los hábitos, el enfoque, la actividad, la memoria, los permisos y
 > **Drako Island** funcionan sobre una base de datos local real. La IA está
-> implementada para el chat, las propuestas de tareas y la extracción de memoria,
-> pero requiere una clave propia; el correo y la voz todavía no están operativos.
-> La app nunca simula respuestas ni datos falsos.
+> implementada para el chat, las propuestas de tareas, la extracción de memoria y
+> el dictado, pero requiere una clave propia. La voz y la lectura en voz alta ya
+> funcionan; el correo real es lo único que sigue pendiente de su fase. La app
+> nunca simula respuestas ni datos falsos.
 
 ## Requisitos del equipo
 
