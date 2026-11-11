@@ -377,6 +377,15 @@ pub struct DirectoryRoot {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LaunchApp {
+    pub name: String,
+    pub path: String,
+    /// `user` si viene del menú Inicio del usuario, `system` si es del equipo.
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AiConfig {
     pub provider: String,
     pub model: String,

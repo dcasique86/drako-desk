@@ -26,6 +26,7 @@ import type {
   HabitWithLogs,
   IslandMode,
   IslandNotice,
+  LaunchApp,
   Memory,
   MemoryCandidateEvent,
   MemoryPatch,
@@ -278,6 +279,8 @@ export const pcApi = {
   roots: () => call<DirectoryRoot[]>("pc_roots"),
   listDir: (path?: string) => call<DirListing>("pc_list_dir", { path: path ?? null }),
   openPath: (path: string) => call<void>("pc_open_path", { path }),
+  apps: () => call<LaunchApp[]>("pc_apps_list"),
+  launchApp: (path: string) => call<void>("pc_launch_app", { path }),
 };
 
 /* ------------------------------------------------------------------ */
@@ -929,6 +932,10 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       return as([{ label: "Sin acceso", path: "Requiere la app de escritorio" }]);
     case "pc_list_dir":
       throw new AppError("NOT_DESKTOP", "El explorador de archivos requiere la app de escritorio.");
+    case "pc_apps_list":
+      return as([] as LaunchApp[]);
+    case "pc_launch_app":
+      throw new AppError("NOT_DESKTOP", "Iniciar aplicaciones requiere la app de escritorio.");
     case "pc_open_path":
       throw new AppError("NOT_DESKTOP", "Abrir rutas requiere la app de escritorio.");
     default:

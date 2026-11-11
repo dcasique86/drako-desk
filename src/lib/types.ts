@@ -263,6 +263,13 @@ export interface DirectoryRoot {
   path: string;
 }
 
+export interface LaunchApp {
+  name: string;
+  path: string;
+  /** `user` si viene del menú Inicio del usuario; `system` si es del equipo. */
+  source: string;
+}
+
 export interface AiConfig {
   provider: string;
   model: string;

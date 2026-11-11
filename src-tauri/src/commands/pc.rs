@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local};
@@ -6,10 +7,12 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::db;
 use crate::error::AppError;
-use crate::models::{DirEntry, DirListing, DirectoryRoot, SystemInfo};
+use crate::models::{DirEntry, DirListing, DirectoryRoot, LaunchApp, SystemInfo};
 use crate::state::AppState;
 
 const MAX_ENTRIES: usize = 400;
+const MAX_APPS: usize = 240;
+const MAX_SHORTCUT_DEPTH: usize = 4;
 
 fn allowed_roots() -> Vec<DirectoryRoot> {
     let candidates: [(&str, Option<PathBuf>); 6] = [
@@ -78,6 +81,133 @@ fn ensure_allowed(path: &Path, data_dir: &str) -> Result<PathBuf, AppError> {
     } else {
         Err(AppError::permission_denied(
             "Esa ruta está fuera de las carpetas permitidas por Drako.",
+        ))
+    }
+}
+
+/// Raíces del menú Inicio: la del usuario y la del equipo. Solo se aceptan
+/// accesos directos de estas carpetas: nunca rutas arbitrarias de .exe.
+fn start_menu_roots() -> Vec<(&'static str, PathBuf)> {
+    let user = dirs::data_dir().map(|path| {
+        path.join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+    });
+    let system = std::env::var_os("ProgramData").map(|path| {
+        PathBuf::from(path)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+    });
+
+    [("user", user), ("system", system)]
+        .into_iter()
+        .filter_map(|(source, path)| {
+            let path = path?;
+            path.exists().then_some((source, path))
+        })
+        .collect()
+}
+
+/// Devuelve el nombre visible de un acceso directo, o `None` si no es un
+/// `.lnk` o si es un desinstalador (no queremos ofrecer eso como «abrir app»).
+fn shortcut_name(path: &Path) -> Option<String> {
+    let extension = path.extension().and_then(|value| value.to_str())?;
+    if !extension.eq_ignore_ascii_case("lnk") {
+        return None;
+    }
+
+    let name = path.file_stem()?.to_string_lossy().trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+
+    let lower = name.to_lowercase();
+    if lower.contains("uninstall") || lower.contains("desinstalar") {
+        return None;
+    }
+
+    Some(name)
+}
+
+fn collect_shortcuts(
+    dir: &Path,
+    source: &str,
+    depth: usize,
+    seen: &mut HashSet<String>,
+    apps: &mut Vec<LaunchApp>,
+) {
+    if depth > MAX_SHORTCUT_DEPTH || apps.len() >= MAX_APPS {
+        return;
+    }
+
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        if apps.len() >= MAX_APPS {
+            return;
+        }
+
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+
+        if metadata.is_dir() {
+            collect_shortcuts(&path, source, depth + 1, seen, apps);
+            continue;
+        }
+
+        let Some(name) = shortcut_name(&path) else {
+            continue;
+        };
+
+        // Dos menús (usuario y equipo) repiten muchas entradas: se queda la
+        // primera, que es la del usuario.
+        if !seen.insert(name.to_lowercase()) {
+            continue;
+        }
+
+        apps.push(LaunchApp {
+            name,
+            path: display_path(&path),
+            source: source.to_string(),
+        });
+    }
+}
+
+/// Valida que la ruta sea un `.lnk` real dentro del menú Inicio. La
+/// comprobación se hace en Rust: la UI no puede saltársela.
+fn ensure_start_menu_shortcut(path: &Path) -> Result<PathBuf, AppError> {
+    if shortcut_name(path).is_none() {
+        return Err(AppError::permission_denied(
+            "Solo se pueden iniciar accesos directos del menú Inicio.",
+        ));
+    }
+
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| AppError::invalid("El acceso directo ya no existe."))?;
+
+    if !canonical.is_file() {
+        return Err(AppError::invalid("El acceso directo ya no existe."));
+    }
+
+    let inside = start_menu_roots().iter().any(|(_, root)| {
+        root.canonicalize()
+            .map(|root| is_within(&canonical, &root))
+            .unwrap_or(false)
+    });
+
+    if inside {
+        Ok(canonical)
+    } else {
+        Err(AppError::permission_denied(
+            "Ese acceso directo no está en el menú Inicio.",
         ))
     }
 }
@@ -214,6 +344,49 @@ pub fn pc_open_path(
         .map_err(|err| AppError::new("OPEN_PATH", format!("No se pudo abrir la ruta: {err}")))
 }
 
+#[tauri::command]
+pub fn pc_apps_list(state: State<'_, AppState>) -> Result<Vec<LaunchApp>, AppError> {
+    {
+        let conn = state.conn()?;
+        db::require_permission(&conn, "pc.launch_apps")?;
+    }
+
+    let mut apps = Vec::new();
+    let mut seen = HashSet::new();
+    for (source, root) in start_menu_roots() {
+        collect_shortcuts(&root, source, 0, &mut seen, &mut apps);
+    }
+
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    Ok(apps)
+}
+
+#[tauri::command]
+pub fn pc_launch_app(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), AppError> {
+    {
+        let conn = state.conn()?;
+        db::require_permission(&conn, "pc.launch_apps")?;
+    }
+
+    let target = ensure_start_menu_shortcut(Path::new(&path))?;
+
+    // Abrir el `.lnk` con el manejador del sistema es lo mismo que hacer
+    // doble clic: Windows resuelve el destino. Nunca se ejecuta una ruta
+    // arbitraria ni se pasa por una shell.
+    app.opener()
+        .open_path(target.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|err| {
+            AppError::new(
+                "LAUNCH_APP",
+                format!("No se pudo iniciar la aplicación: {err}"),
+            )
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +437,27 @@ mod tests {
         ));
         assert!(!is_within(Path::new(r"C:\Windows\System32"), root));
         assert!(!is_within(Path::new(r"C:\Users\Ana"), root));
+    }
+
+    #[test]
+    fn solo_acepta_accesos_directos_lnk() {
+        assert_eq!(
+            shortcut_name(Path::new(r"C:\Inicio\Google Chrome.lnk")),
+            Some("Google Chrome".to_string())
+        );
+        assert_eq!(shortcut_name(Path::new(r"C:\Inicio\notas.txt")), None);
+        assert_eq!(shortcut_name(Path::new(r"C:\Inicio\sin_extension")), None);
+    }
+
+    #[test]
+    fn no_ofrece_desinstaladores_como_aplicaciones() {
+        assert_eq!(
+            shortcut_name(Path::new(r"C:\Inicio\Uninstall Steam.lnk")),
+            None
+        );
+        assert_eq!(
+            shortcut_name(Path::new(r"C:\Inicio\Desinstalar juego.lnk")),
+            None
+        );
     }
 }

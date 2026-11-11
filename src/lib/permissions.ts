@@ -27,7 +27,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     key: "pc.launch_apps",
     label: "Iniciar aplicaciones",
     description:
-      "Reservado para una fase posterior. Aún no hay ejecución de programas implementada en esta versión.",
+      "Permite iniciar aplicaciones desde sus accesos directos del menú Inicio. Cada inicio pide confirmación con la ruta visible. No se ejecutan rutas arbitrarias ni comandos.",
     risk: "high",
     requiresConfirmation: true,
   },

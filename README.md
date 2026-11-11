@@ -97,11 +97,12 @@ src-tauri/
 | Mi PC: información del sistema y explorador de carpetas permitidas | ✅ |
 | Drako Island: píldora, avisos, resumen diario real y navegación a vistas | ✅ |
 | Inicio automático con Windows (`tauri-plugin-autostart`) | ✅ (solo build nativa; al arrancar muestra solo la isla) |
-| Chat con IA en la nube (OpenAI-compatible) | ⚠️ Implementado en Rust; requiere clave propia y no se ha podido probar sin ella |
-| Clave de API en Credential Manager | ✅ (código) / requiere build nativa para probarse |
+| Chat con IA en la nube (OpenAI-compatible) | ✅ Probado con clave real |
+| Clave de API en Credential Manager | ✅ Probado en build nativa |
 | Correo (IMAP/SMTP o Graph) | ❌ Fase 2 (interfaz y decisiones documentadas) |
-| Voz (captura + TTS) | ❌ Fase 4 |
-| Iniciar aplicaciones (`pc.launch_apps`) | ❌ El permiso existe; la acción no |
+| Voz: dictado STT y lectura TTS con SAPI | ✅ Fase 4 |
+| Probar conexión y elegir modelo desde Ajustes | ✅ |
+| Iniciar aplicaciones (`pc.launch_apps`) | ✅ Solo accesos directos del menú Inicio, con confirmación |
 
 ## Memoria y acciones de IA (Fase 3)
 
@@ -123,6 +124,26 @@ src-tauri/
 - **Resumen diario honesto.** Desde las 08:00 la isla muestra una vez al día las
   métricas reales de tareas, hábitos y enfoque. Sin datos no inventa números.
 - `actions.without_confirmation` se ignora en esta fase.
+
+## Voz, proveedor y aplicaciones (Fase 4)
+
+- **Dictado pulsar-para-empezar / pulsar-para-parar.** Indicador rojo, temporizador,
+  medidor de nivel, cancelar y tope de 60 s. El micrófono nunca se enciende al
+  iniciar Drako: exige el permiso `pc.microphone` y un clic explícito.
+- **El audio no toca el disco.** Se mantiene en memoria, se envía al proveedor
+  configurado como `input_audio` y se borra al transcribir, cancelar o cerrar.
+  Un fallo conserva el clip para reintentar sin volver a grabar.
+- **Mismo modelo que el chat.** La transcripción usa la misma URL, clave y modelo:
+  no hay un segundo proveedor de voz. Límites: 60 s por clip, 20 por hora y 100 al día.
+- **Lectura en voz alta solo a petición.** Apagada por defecto; cada respuesta
+  muestra «Escuchar» y se puede detener al instante. Usa SAPI mediante un proceso
+  oculto de PowerShell, sin ventanas.
+- **Probar conexión.** Ajustes lista los modelos reales del proveedor, prueba el
+  guardado con una petición mínima y muestra la latencia o el error exacto. Cualquier
+  modelo de la lista se puede probar y aplicar sin editarlo a mano.
+- **Iniciar aplicaciones.** Solo accesos directos del menú Inicio (usuario o equipo),
+  validados en Rust. Nunca rutas arbitrarias ni comandos; cada inicio pide
+  confirmación con la ruta visible.
 
 ## Seguridad
 
@@ -146,10 +167,11 @@ Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 43 pruebas (validación de fechas y memoria, parseo de planes
+- `cargo test --lib`: 60 pruebas (validación de fechas y memoria, parseo de planes
   y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
-  resumen diario de la isla, rutas, esquema y permisos).
-- `cargo clippy -- -D warnings` sin avisos.
+  resumen diario de la isla, rutas, esquema, permisos, WAV y remuestreo de voz,
+  presupuesto de dictado, listado de modelos y accesos directos).
+- `cargo clippy --all-targets` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
 - Drako Island: píldora 180×64 y tarjeta 560×170 recortadas de verdad en Windows
@@ -166,14 +188,22 @@ Comprobado en este equipo (Windows 11, build 26300):
   correctos); extracción de memoria tras la respuesta del chat con dos candidatos,
   guardado de uno y descarte del otro; borrado de la tarea y del recuerdo de
   prueba con confirmación, dejando la base en su estado original.
+- Fase 4: dictado real extremo a extremo con WAV sintetizado (texto exacto con
+  acentos), lectura SAPI con `-EncodedCommand` oculto (Sabina es-MX y Zira en-US),
+  UI nativa con permiso de micrófono bloqueado por defecto y TTS apagado. El mock
+  de navegador rechaza los comandos de voz con `NOT_DESKTOP`.
+- Proveedor real: 62 modelos listados y `gemini-3.5-flash` respondiendo en 2,7 s
+  desde «Probar conexión». Los modelos saturados (`3.8-flash`, `3.7-flash`) se
+  detectan con su error exacto en lugar de romper el chat.
+- Accesos directos: 138 aplicaciones detectadas en el menú Inicio de este equipo;
+  se acepta un `.lnk` real y se rechaza `C:\Windows\notepad.exe`.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 
 ## Siguientes pasos
 
-1. Ajustar los prompts con más conversaciones reales y valorar modelos alternativos
-   cuando el proveedor esté saturado.
+1. Ajustar los prompts con más conversaciones reales y seguir usando «Probar
+   conexión» para elegir modelos cuando el proveedor esté saturado.
 2. Correo: IMAP/SMTP primero, Microsoft Graph después, con OAuth y permiso propio.
-3. Voz: captura del micrófono + STT en la nube + TTS, con indicador claro de escucha.
-4. Registro de auditoría visible para las acciones sobre Windows.
-5. Firmar el instalador y configurar actualizaciones.
+3. Registro de auditoría visible para las acciones sobre Windows.
+4. Firmar el instalador y configurar actualizaciones.

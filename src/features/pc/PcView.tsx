@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useConfirm, useToast } from "@/components/Overlays";
-import { Button, EmptyState, IconButton, PageSpinner, Switch } from "@/components/ui";
+import { Button, EmptyState, IconButton, PageSpinner, Switch, TextInput } from "@/components/ui";
 import { AppError, isDesktop, pcApi, permissionsApi } from "@/lib/bridge";
 import { PERMISSION_DEFINITIONS } from "@/lib/permissions";
 import { formatBytes, formatDuration } from "@/lib/time";
-import type { DirListing, DirectoryRoot, PermissionKey, SystemInfo } from "@/lib/types";
+import type {
+  DirListing,
+  DirectoryRoot,
+  LaunchApp,
+  PermissionKey,
+  SystemInfo,
+} from "@/lib/types";
 import type { ViewId } from "@/app/navigation";
 
 export function PcView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
@@ -16,12 +22,19 @@ export function PcView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const [loading, setLoading] = useState(true);
   const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [apps, setApps] = useState<LaunchApp[]>([]);
+  const [appsLoaded, setAppsLoaded] = useState(false);
+  const [appsLoading, setAppsLoading] = useState(false);
+  const [appsError, setAppsError] = useState<string | null>(null);
+  const [appFilter, setAppFilter] = useState("");
+  const [launching, setLaunching] = useState<string | null>(null);
 
   const confirm = useConfirm();
   const toast = useToast();
 
   const canRead = Boolean(permissions["pc.read_files"]);
   const canOpen = Boolean(permissions["pc.open_paths"]);
+  const canLaunch = Boolean(permissions["pc.launch_apps"]);
 
   useEffect(() => {
     let alive = true;
@@ -70,6 +83,59 @@ export function PcView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
     // volvería a disparar la petición en bucle y ocultaría el mensaje real.
     if (canRead && !listing && !browsing && !error) void browse();
   }, [canRead, listing, browsing, error, browse]);
+
+  const loadApps = useCallback(async () => {
+    setAppsLoading(true);
+    setAppsError(null);
+    try {
+      setApps(await pcApi.apps());
+    } catch (err) {
+      setAppsError(
+        err instanceof AppError ? err.message : "No se pudieron listar las aplicaciones",
+      );
+    } finally {
+      setAppsLoaded(true);
+      setAppsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (canLaunch && !appsLoaded && !appsLoading) void loadApps();
+  }, [canLaunch, appsLoaded, appsLoading, loadApps]);
+
+  const filteredApps = useMemo(() => {
+    const term = appFilter.trim().toLowerCase();
+    if (!term) return apps;
+    return apps.filter((app) => app.name.toLowerCase().includes(term));
+  }, [apps, appFilter]);
+
+  const launchApp = async (target: LaunchApp) => {
+    const ok = await confirm({
+      title: "Iniciar aplicación",
+      description: (
+        <>
+          Se iniciará <strong>{target.name}</strong> desde este acceso directo:
+          <br />
+          <span className="mono selectable">{target.path}</span>
+        </>
+      ),
+      confirmLabel: "Iniciar",
+    });
+    if (!ok) return;
+
+    setLaunching(target.path);
+    try {
+      await pcApi.launchApp(target.path);
+      toast.push(`${target.name} iniciada`, "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo iniciar la aplicación",
+        "danger",
+      );
+    } finally {
+      setLaunching(null);
+    }
+  };
 
   const togglePermission = async (key: PermissionKey, granted: boolean) => {
     const definition = PERMISSION_DEFINITIONS.find((item) => item.key === key);
@@ -293,6 +359,105 @@ export function PcView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
                           ))}
                         </ul>
                       )}
+                    </>
+                  )}
+                </div>
+              </section>
+
+              <section className="card">
+                <header className="card-header">
+                  <div className="card-heading">
+                    <h2 className="card-title">Aplicaciones</h2>
+                    <p className="card-description">
+                      Inicia aplicaciones desde sus accesos directos del menú Inicio. Cada inicio
+                      pide confirmación con la ruta visible.
+                    </p>
+                  </div>
+                  <div className="card-action">
+                    {canLaunch ? (
+                      <Button
+                        variant="ghost"
+                        icon="reset"
+                        size="sm"
+                        loading={appsLoading}
+                        onClick={() => void loadApps()}
+                      >
+                        Actualizar
+                      </Button>
+                    ) : null}
+                  </div>
+                </header>
+
+                <div className="card-body">
+                  {!canLaunch ? (
+                    <div className="permission-gate">
+                      <div className="permission-gate-icon">
+                        <Icon name="lock" size={20} />
+                      </div>
+                      <div>
+                        <h3 className="permission-gate-title">Iniciar aplicaciones está bloqueado</h3>
+                        <p className="permission-gate-text">
+                          Necesitas activar «Iniciar aplicaciones». Solo se ofrecen accesos
+                          directos del menú Inicio y cada uno se confirma antes de abrirse.
+                        </p>
+                      </div>
+                      <Button
+                        variant="primary"
+                        onClick={() => void togglePermission("pc.launch_apps", true)}
+                      >
+                        Activar permiso
+                      </Button>
+                    </div>
+                  ) : appsLoading && !appsLoaded ? (
+                    <PageSpinner label="Buscando aplicaciones" />
+                  ) : appsError ? (
+                    <div className="inline-alert is-inline">
+                      <Icon name="alert" size={15} />
+                      <div className="grow">{appsError}</div>
+                    </div>
+                  ) : apps.length === 0 ? (
+                    <p className="empty-inline">
+                      No se encontraron accesos directos en el menú Inicio.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="browser-bar">
+                        <Icon name="search" size={14} className="dim" />
+                        <TextInput
+                          value={appFilter}
+                          placeholder="Filtrar aplicaciones"
+                          aria-label="Filtrar aplicaciones"
+                          onChange={(event) => setAppFilter(event.target.value)}
+                        />
+                      </div>
+
+                      <ul className="app-list">
+                        {filteredApps.map((app) => (
+                          <li key={app.path} className="app-item">
+                            <span className="app-icon">
+                              <Icon name="play" size={12} />
+                            </span>
+                            <span className="app-name truncate">{app.name}</span>
+                            <span className="app-source">
+                              {app.source === "user" ? "Usuario" : "Equipo"}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon="external"
+                              loading={launching === app.path}
+                              disabled={launching !== null}
+                              onClick={() => void launchApp(app)}
+                            >
+                              Abrir
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+
+                      {filteredApps.length === 0 ? (
+                        <p className="empty-inline">Ninguna aplicación coincide con el filtro.</p>
+                      ) : null}
                     </>
                   )}
                 </div>

@@ -1683,6 +1683,60 @@
   color: var(--text-disabled);
 }
 
+.app-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 340px;
+  overflow-y: auto;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.13);
+  padding: 4px;
+}
+
+.app-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+}
+
+.app-item:hover {
+  background: var(--bg-hover);
+}
+
+.app-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-ghost);
+  color: var(--accent-soft);
+  flex-shrink: 0;
+}
+
+.app-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.app-source {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-disabled);
+  flex-shrink: 0;
+}
+
+.app-item .btn {
+  flex-shrink: 0;
+}
+
 .path-row {
   display: flex;
   align-items: center;

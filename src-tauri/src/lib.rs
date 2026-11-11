@@ -167,6 +167,8 @@ pub fn run() {
             commands::pc::pc_roots,
             commands::pc::pc_list_dir,
             commands::pc::pc_open_path,
+            commands::pc::pc_apps_list,
+            commands::pc::pc_launch_app,
             commands::island::island_show,
             commands::island::island_hide,
             commands::island::island_set_mode,
