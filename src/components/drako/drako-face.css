@@ -1,0 +1,176 @@
+/* ------------------------------------------------------------
+   Mascota viva
+   Todo se mueve con transform/opacity: nada de layout ni de
+   trabajo por fotograma en React.
+   ------------------------------------------------------------ */
+
+.drako-face {
+  display: block;
+  height: auto;
+  aspect-ratio: 512 / 420;
+  overflow: visible;
+  transform-origin: 50% 94%;
+  animation: df-breathe calc(5.6s * var(--df-speed, 1)) ease-in-out infinite;
+  will-change: transform;
+}
+
+.drako-face[data-mood="sleepy"] {
+  animation-duration: calc(8.6s * var(--df-speed, 1));
+}
+
+@keyframes df-breathe {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1, 1.014);
+  }
+}
+
+/* La cabeza es el pivote de las reacciones y del balanceo al hablar. */
+.df-head {
+  transform-box: view-box;
+  transform-origin: 256px 365px;
+}
+
+/* ---------------------------- Mirada ---------------------------- */
+
+.df-gaze {
+  transform-box: view-box;
+  transform-origin: 256px 285px;
+  transform: translate(var(--df-look-x, 0px), var(--df-look-y, 0px))
+    scale(calc(1 + var(--df-level, 0) * 0.06));
+  transition: transform 380ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.drako-face[data-mood="sleepy"] .df-gaze {
+  transform: none;
+}
+
+/* --------------------------- Parpadeo --------------------------- */
+
+.drako-face[data-blink="true"] .df-eyes {
+  transform-box: view-box;
+  transform-origin: 256px 285px;
+  animation: df-blink calc(6.2s * var(--df-speed, 1)) ease-in-out infinite;
+  animation-delay: var(--df-blink-delay, 0s);
+}
+
+@keyframes df-blink {
+  0%,
+  91.5%,
+  100% {
+    transform: scaleY(1);
+  }
+  93%,
+  95% {
+    transform: scaleY(0.06);
+  }
+}
+
+/* --------------------------- Escuchar --------------------------- */
+
+.drako-face[data-listening="true"] .df-silhouette {
+  filter: drop-shadow(0 0 calc(2px + var(--df-level, 0) * 7px) rgba(255, 116, 23, 0.55));
+}
+
+/* ---------------------------- Hablar ---------------------------- */
+
+.df-mouth {
+  transform-box: view-box;
+  transform-origin: 256px 340px;
+  animation: df-talk calc(240ms * var(--df-speed, 1)) ease-in-out infinite alternate;
+}
+
+@keyframes df-talk {
+  from {
+    transform: scaleY(0.5) scaleX(0.94);
+  }
+  to {
+    transform: scaleY(1.15) scaleX(1.03);
+  }
+}
+
+.drako-face[data-talking="true"] .df-head {
+  animation: df-bob calc(2.1s * var(--df-speed, 1)) ease-in-out infinite;
+}
+
+@keyframes df-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-14px);
+  }
+}
+
+/* -------------------------- Reacciones -------------------------- */
+
+.drako-face[data-reaction="celebrating"] .df-head {
+  animation: df-cheer calc(900ms * var(--df-speed, 1)) cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+@keyframes df-cheer {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  25% {
+    transform: translateY(-26px) scale(1.04);
+  }
+  50% {
+    transform: translateY(0) scale(0.98);
+  }
+  72% {
+    transform: translateY(-12px) scale(1.02);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+.drako-face[data-reaction="alert"] .df-head {
+  animation: df-shake calc(520ms * var(--df-speed, 1)) ease-in-out;
+}
+
+@keyframes df-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-14px);
+  }
+  45% {
+    transform: translateX(12px);
+  }
+  70% {
+    transform: translateX(-7px);
+  }
+}
+
+/* ---------------------- Movimiento reducido ---------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .drako-face,
+  .drako-face .df-head,
+  .drako-face .df-eyes,
+  .drako-face .df-gaze,
+  .drako-face .df-mouth {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* Interruptor del laboratorio: mismo efecto que la preferencia del sistema. */
+.df-reduced .drako-face,
+.df-reduced .drako-face .df-head,
+.df-reduced .drako-face .df-eyes,
+.df-reduced .drako-face .df-gaze,
+.df-reduced .drako-face .df-mouth {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
+}

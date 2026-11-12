@@ -20,6 +20,7 @@ import type {
   Conversation,
   DirListing,
   DirectoryRoot,
+  DrakoMoodEvent,
   FocusSession,
   FocusStats,
   Habit,
@@ -374,6 +375,20 @@ export async function onAppNavigate(
   const { listen } = await import("@tauri-apps/api/event");
   return listen<string>("app://navigate", (event) => handler(event.payload));
 }
+
+/* ------------------------------------------------------------------ */
+/* Expresiones de Drako                                                */
+/* ------------------------------------------------------------------ */
+
+export const drakoApi = {
+  /** Publica el estado a las dos ventanas (principal e isla). */
+  publish: (event: DrakoMoodEvent) => call<void>("drako_mood", { event }),
+  async onMood(handler: (event: DrakoMoodEvent) => void): Promise<() => void> {
+    if (!isDesktop) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<DrakoMoodEvent>("drako://mood", (event) => handler(event.payload));
+  },
+};
 
 /* ================================================================== */
 /* Backend de navegador (solo desarrollo de UI)                        */
@@ -938,6 +953,8 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       throw new AppError("NOT_DESKTOP", "Iniciar aplicaciones requiere la app de escritorio.");
     case "pc_open_path":
       throw new AppError("NOT_DESKTOP", "Abrir rutas requiere la app de escritorio.");
+    case "drako_mood":
+      return as(undefined);
     default:
       throw new AppError("UNKNOWN_COMMAND", `Comando no soportado: ${cmd}`);
   }

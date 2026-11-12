@@ -176,6 +176,7 @@ pub fn run() {
             commands::island::island_restore_main,
             commands::island::island_open_view,
             commands::island::app_exit,
+            commands::drako::drako_mood,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Drako Desk");

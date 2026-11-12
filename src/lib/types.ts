@@ -350,6 +350,19 @@ export interface SpeechEndedEvent {
   error: string | null;
 }
 
+/** Estado de expresión que viaja entre la ventana principal y la isla. */
+export interface DrakoMoodEvent {
+  mood: string;
+  priority: number;
+  /** Nivel de voz 0–1 cuando el origen es el micrófono. */
+  level: number;
+  source: string;
+  seq: number;
+  at: number;
+  /** 0 significa «hasta que se limpie». */
+  ttlMs: number;
+}
+
 export interface Transcription {
   text: string;
 }

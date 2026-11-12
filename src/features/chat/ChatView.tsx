@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
-import { DrakoFace } from "@/components/DrakoFace";
+import { DrakoFace, drakoMood } from "@/components/DrakoFace";
 import { useConfirm, useToast } from "@/components/Overlays";
 import { Button, IconButton, PageSpinner, Spinner } from "@/components/ui";
 import {
@@ -243,6 +243,30 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     transcribingRef.current = transcribing;
   }, [transcribing]);
 
+  // La cara acompaña al dictado: atenta mientras escucha, pensando mientras
+  // transcribe. Es independiente de la lectura en voz alta.
+  useEffect(() => {
+    if (voicePhase === "recording") {
+      drakoMood.hold("voice", "curious", 4);
+    } else if (transcribing) {
+      drakoMood.hold("voice", "thinking", 4);
+    } else {
+      drakoMood.clear("voice");
+    }
+    return () => drakoMood.clear("voice");
+  }, [voicePhase, transcribing]);
+
+  useEffect(() => {
+    if (voicePhase === "recording") drakoMood.setLevel(voiceLevel);
+  }, [voicePhase, voiceLevel]);
+
+  // Mientras el TTS habla, la boca se mueve en todas las caras.
+  useEffect(() => {
+    if (speakingId) drakoMood.hold("tts", "neutral", 4);
+    else drakoMood.clear("tts");
+    return () => drakoMood.clear("tts");
+  }, [speakingId]);
+
   // Al salir del chat, el micrófono se cierra y la voz se detiene. Un clip
   // pendiente de reintentar se conserva en memoria (nunca en disco).
   useEffect(() => {
@@ -326,6 +350,15 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     setErrorMessage(null);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
 
+    // La cara reacciona antes de que llegue la respuesta: primero piensa y,
+    // si el proveedor tarda, pasa a «procesando». La intención del mensaje
+    // decide con qué cara contesta.
+    const intent = drakoMood.moodForMessage(content);
+    drakoMood.hold("chat", "thinking", 4);
+    const processingTimer = window.setTimeout(() => {
+      drakoMood.hold("chat", "processing", 4);
+    }, 1200);
+
     const optimistic: ChatMessage = {
       id: `local-${Date.now()}`,
       conversationId: activeId ?? "",
@@ -350,12 +383,20 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
         result.assistantMessage,
       ]);
       setConversations(await loadConversations());
+
+      drakoMood.clear("chat");
+      const ttl = drakoMood.reactionMs(intent);
+      if (ttl > 0) drakoMood.react(intent, ttl);
     } catch (err) {
       const appError = err instanceof AppError ? err : null;
       setErrorMessage(appError?.message ?? "No se pudo completar la respuesta.");
       if (activeId) await loadMessages(activeId).catch(() => undefined);
       else setMessages((current) => current.filter((message) => message.id !== optimistic.id));
+
+      drakoMood.clear("chat");
+      drakoMood.react("alert", 2600);
     } finally {
+      window.clearTimeout(processingTimer);
       setSending(false);
       textareaRef.current?.focus();
     }

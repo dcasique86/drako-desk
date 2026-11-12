@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
+import { drakoMood } from "@/components/DrakoFace";
 import { useConfirm, useToast } from "@/components/Overlays";
 import {
   Badge,
@@ -269,6 +270,7 @@ export function TasksView() {
   };
 
   const toggle = async (task: Task) => {
+    const completing = task.status !== "done";
     setTasks((current) =>
       current.map((item) =>
         item.id === task.id
@@ -276,6 +278,8 @@ export function TasksView() {
           : item,
       ),
     );
+    // Completar una tarea se celebra; desmarcarla no.
+    if (completing) drakoMood.react("celebrating", 2200);
     try {
       const updated = await tasksApi.toggle(task.id);
       setTasks((current) => current.map((item) => (item.id === updated.id ? updated : item)));

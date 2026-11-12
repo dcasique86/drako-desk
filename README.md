@@ -146,6 +146,25 @@ src-tauri/
   validados en Rust. Nunca rutas arbitrarias ni comandos; cada inicio pide
   confirmación con la ruta visible.
 
+## Mascota viva
+
+- **Un solo motor, todas las caras.** La barra lateral, la barra de título, el chat y
+  la isla comparten el mismo estado de expresión. La ventana principal lo publica y
+  la isla lo recibe por `drako://mood`: son webviews distintas.
+- **Capas, no imágenes.** Los 12 SVG se normalizaron en silueta, ojos, acento y boca.
+  Eso permite parpadear, mirar al puntero y mover la boca sin redibujar la cara.
+- **Expresiones conectadas a lo que hace.** Enviar un mensaje → pensando; espera
+  larga → procesando; micrófono → atento con los ojos al nivel de voz; TTS →
+  hablando; tarea completada → celebrando; error → alerta; de noche → dormido.
+- **La intención del mensaje decide la cara.** Reglas locales (sin tokens ni
+  latencia): saludo → feliz, pregunta → curioso, queja → alerta, tema técnico →
+  concentrado. El texto de la respuesta nunca cambia.
+- **Movimiento respetuoso.** Solo `transform` y `opacity`; con
+  `prefers-reduced-motion` se apaga todo menos la opacidad. La respiración en la
+  isla se queda dentro del recorte de 180×64.
+- **Laboratorio.** `/drako-faces.html` permite probar los nueve estados, cambiar la
+  velocidad y simular movimiento reducido sin tocar código.
+
 ## Seguridad
 
 - CSP restrictiva: `default-src 'self'`; el renderer no puede llamar a Internet.
@@ -168,10 +187,10 @@ Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 60 pruebas (validación de fechas y memoria, parseo de planes
+- `cargo test --lib`: 62 pruebas (validación de fechas y memoria, parseo de planes
   y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
   resumen diario de la isla, rutas, esquema, permisos, WAV y remuestreo de voz,
-  presupuesto de dictado, listado de modelos y accesos directos).
+  presupuesto de dictado, listado de modelos, accesos directos y expresiones).
 - `cargo clippy --all-targets` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
@@ -198,6 +217,9 @@ Comprobado en este equipo (Windows 11, build 26300):
   detectan con su error exacto en lugar de romper el chat.
 - Accesos directos: 138 aplicaciones detectadas en el menú Inicio de este equipo;
   se acepta un `.lnk` real y se rechaza `C:\Windows\notepad.exe`.
+- Mascota: las 12 expresiones se compararon una a una con los SVG aprobados en
+  `/drako-faces.html`; parpadeo, mirada, boca y reacciones se verificaron en el
+  navegador, y el interruptor de movimiento reducido desactiva toda animación.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 
