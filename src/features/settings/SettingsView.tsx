@@ -62,6 +62,7 @@ const ISLAND_KEY = "island.enabled";
 const CLOSE_BEHAVIOR_KEY = "app.closeBehavior";
 const MEMORY_EXTRACTION_KEY = "ai.memoryExtraction";
 const DIGEST_KEY = "island.digest.enabled";
+const REMINDERS_KEY = "reminders.enabled";
 const TTS_ENABLED_KEY = "voice.tts.enabled";
 const TTS_VOICE_KEY = "voice.tts.voice";
 
@@ -226,6 +227,7 @@ export function SettingsView() {
   const exitOnClose = (settings[CLOSE_BEHAVIOR_KEY] ?? "keep-island") === "exit";
   const memoryExtractionEnabled = (settings[MEMORY_EXTRACTION_KEY] ?? "1") !== "0";
   const digestEnabled = (settings[DIGEST_KEY] ?? "1") !== "0";
+  const remindersEnabled = (settings[REMINDERS_KEY] ?? "1") !== "0";
   const ttsEnabled = (settings[TTS_ENABLED_KEY] ?? "0") !== "0";
   const ttsVoice = settings[TTS_VOICE_KEY] ?? "";
   const micPermission = Boolean(permissions["pc.microphone"]);
@@ -280,6 +282,25 @@ export function SettingsView() {
       setSettings((current) => ({ ...current, [DIGEST_KEY]: previous }));
       toast.push(
         err instanceof AppError ? err.message : "No se pudo cambiar el resumen",
+        "danger",
+      );
+    }
+  };
+
+  const toggleReminders = async (enabled: boolean) => {
+    const previous = settings[REMINDERS_KEY] ?? "1";
+    const value = enabled ? "1" : "0";
+    setSettings((current) => ({ ...current, [REMINDERS_KEY]: value }));
+    try {
+      await settingsApi.set(REMINDERS_KEY, value);
+      toast.push(
+        enabled ? "Recordatorios activados" : "Recordatorios desactivados",
+        "success",
+      );
+    } catch (err) {
+      setSettings((current) => ({ ...current, [REMINDERS_KEY]: previous }));
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo cambiar los recordatorios",
         "danger",
       );
     }
@@ -723,6 +744,12 @@ export function SettingsView() {
                     description="Desde las 08:00, la isla muestra una vez al día cómo va tu jornada. Si no hay datos, no inventa métricas."
                     checked={digestEnabled}
                     onChange={(checked) => void toggleDigest(checked)}
+                  />
+                  <Switch
+                    label="Recordatorios de tareas"
+                    description="Las tareas con hora avisan en la isla; si la isla está apagada, como notificación de Windows. Puedes completarlas o posponerlas desde el aviso."
+                    checked={remindersEnabled}
+                    onChange={(checked) => void toggleReminders(checked)}
                   />
                 </Section>
 

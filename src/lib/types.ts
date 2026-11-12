@@ -403,7 +403,7 @@ export interface IslandAction {
 /** Aviso que Drako Island muestra sobre la ventana compacta. */
 export interface IslandNotice {
   id: string;
-  kind: "welcome" | "tasks" | "habits" | "digest" | "ai" | string;
+  kind: "welcome" | "tasks" | "habits" | "digest" | "ai" | "reminder" | string;
   title: string;
   body: string;
   /** Expresión de Drako; `DrakoMood` en la UI, cadena en el contrato. */
@@ -412,6 +412,10 @@ export interface IslandNotice {
   /** Solo el resumen diario envía métricas reales. */
   metrics?: DigestMetric[];
   action?: IslandAction | null;
+  /** Si es un recordatorio: tarea que se puede completar desde la isla. */
+  taskId?: string | null;
+  /** Minutos que aplica el botón «Posponer». */
+  snoozeMinutes?: number | null;
 }
 
 export type IslandMode = "compact" | "notice" | "expanded";

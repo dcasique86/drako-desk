@@ -8,6 +8,7 @@ pub mod island;
 pub mod memory;
 pub mod pc;
 pub mod permissions;
+pub mod reminders;
 pub mod settings;
 pub mod tasks;
 pub mod voice;

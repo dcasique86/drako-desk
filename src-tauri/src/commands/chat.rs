@@ -234,6 +234,8 @@ pub async fn chat_send(
                         label: "Leer".to_string(),
                         view: "chat".to_string(),
                     }),
+                    task_id: None,
+                    snooze_minutes: None,
                 },
             );
         }
@@ -252,6 +254,8 @@ pub async fn chat_send(
                         label: "Ver detalle".to_string(),
                         view: "chat".to_string(),
                     }),
+                    task_id: None,
+                    snooze_minutes: None,
                 },
             );
         }

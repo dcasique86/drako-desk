@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
-import { DrakoFace, DRAKO_MOODS, type DrakoMood } from "@/components/DrakoFace";
+import { DrakoFace, DRAKO_MOODS, drakoMood, type DrakoMood } from "@/components/DrakoFace";
 import { Icon } from "@/components/Icon";
-import { islandApi } from "@/lib/bridge";
+import { islandApi, tasksApi } from "@/lib/bridge";
 import type { IslandNotice } from "@/lib/types";
 
 /** La bienvenida se va sola; el resto de avisos aguanta un poco más. */
@@ -16,6 +16,8 @@ const KICKER: Record<string, string> = {
   digest: "Resumen",
   tasks: "Tareas",
   habits: "Hábitos",
+  reminder: "Recordatorio",
+  snoozed: "Recordatorio",
   ai: "Drako",
 };
 
@@ -79,6 +81,9 @@ export function IslandView() {
       setNotice(next);
       void islandApi.setMode("notice");
       void islandApi.show();
+      // Un recordatorio no se va solo: si desaparece a los diez segundos,
+      // el usuario puede no haberlo visto y la tarea se queda sin aviso.
+      if (next.kind === "reminder") return;
       timerRef.current = window.setTimeout(
         () => {
           void closeNotice(true);
@@ -111,6 +116,51 @@ export function IslandView() {
       }
     },
     [closeNotice],
+  );
+
+  // Completar desde la isla: la tarea se cierra sin abrir la ventana
+  // principal y Drako lo celebra.
+  const completeFromNotice = useCallback(
+    async (current: IslandNotice) => {
+      if (!current.taskId) return;
+      try {
+        await tasksApi.toggle(current.taskId);
+        drakoMood.react("happy", 2200);
+      } catch {
+        drakoMood.react("alert", 2600);
+      }
+      await closeNotice(true);
+    },
+    [closeNotice],
+  );
+
+  // Posponer no toca la hora de la tarea: solo mueve el aviso. Se confirma
+  // con una tarjeta breve para que no parezca que se perdió.
+  const snoozeNotice = useCallback(
+    async (current: IslandNotice) => {
+      if (!current.taskId) return;
+      const minutes = current.snoozeMinutes ?? 10;
+      try {
+        await tasksApi.snooze(current.taskId, minutes);
+        await closeNotice(false);
+        present({
+          id: `${current.id}-snooze`,
+          kind: "snoozed",
+          title: "Posponido",
+          body: `Te aviso en ${minutes} minutos.`,
+          mood: "neutral",
+          primaryLabel: "Ver tarea",
+          metrics: [],
+          action: current.action ?? { label: "Ver tarea", view: "tasks" },
+          taskId: null,
+          snoozeMinutes: null,
+        });
+      } catch {
+        drakoMood.react("alert", 2600);
+        await closeNotice(true);
+      }
+    },
+    [closeNotice, present],
   );
 
   // Cola de avisos: primero lo que ya estaba pendiente al arrancar y,
@@ -209,16 +259,52 @@ export function IslandView() {
             ) : null}
 
             <div className="island-actions">
-              <button
-                type="button"
-                className="island-action island-action-primary"
-                onClick={() => void openNoticeAction(notice)}
-              >
-                {notice.primaryLabel}
-              </button>
-              <button type="button" className="island-action" onClick={() => void closeNotice(true)}>
-                Ahora no
-              </button>
+              {notice.taskId ? (
+                <>
+                  <button
+                    type="button"
+                    className="island-action island-action-primary"
+                    onClick={() => void completeFromNotice(notice)}
+                  >
+                    {notice.primaryLabel}
+                  </button>
+                  {notice.snoozeMinutes ? (
+                    <button
+                      type="button"
+                      className="island-action"
+                      onClick={() => void snoozeNotice(notice)}
+                    >
+                      Posponer {notice.snoozeMinutes} min
+                    </button>
+                  ) : null}
+                  {notice.action ? (
+                    <button
+                      type="button"
+                      className="island-action"
+                      onClick={() => void openNoticeAction(notice)}
+                    >
+                      {notice.action.label}
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="island-action island-action-primary"
+                    onClick={() => void openNoticeAction(notice)}
+                  >
+                    {notice.primaryLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className="island-action"
+                    onClick={() => void closeNotice(true)}
+                  >
+                    Ahora no
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

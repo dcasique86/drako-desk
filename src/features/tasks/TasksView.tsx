@@ -106,6 +106,17 @@ export function TasksView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // La isla puede completar o posponer una tarea sin que esta vista se
+  // entere: al recuperar el foco se vuelve a leer SQLite.
+  useEffect(() => {
+    const reload = () => {
+      if (document.visibilityState === "visible") void load().catch(() => undefined);
+    };
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const counts = useMemo(() => {
     const today = todayKey();
     return {
@@ -378,58 +389,66 @@ export function TasksView() {
                 Detalles
               </button>
               {detailsOpen ? (
-                <div className="quick-add-details animate-in">
-                  <div className="field-inline">
-                    <span className="field-inline-label">Prioridad</span>
-                    <div className="priority-picker">
-                      {[0, 1, 2].map((level) => (
-                        <button
-                          key={level}
-                          type="button"
-                          className="priority-option"
-                          data-active={priority === level}
-                          data-level={level}
-                          onClick={() => setPriority(level)}
-                        >
-                          <span className="priority-dot" />
-                          {PRIORITY_LABEL[level]}
-                        </button>
-                      ))}
+                <>
+                  <div className="quick-add-details animate-in">
+                    <div className="field-inline">
+                      <span className="field-inline-label">Prioridad</span>
+                      <div className="priority-picker">
+                        {[0, 1, 2].map((level) => (
+                          <button
+                            key={level}
+                            type="button"
+                            className="priority-option"
+                            data-active={priority === level}
+                            data-level={level}
+                            onClick={() => setPriority(level)}
+                          >
+                            <span className="priority-dot" />
+                            {PRIORITY_LABEL[level]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="field-inline">
+                      <span className="field-inline-label">Fecha</span>
+                      <input
+                        type="date"
+                        className="input input-date"
+                        value={dueDate}
+                        onChange={(event) => {
+                          setDueDate(event.target.value);
+                          if (!event.target.value) setDueTime("");
+                        }}
+                        aria-label="Fecha límite"
+                      />
+                      <input
+                        type="time"
+                        className="input input-date"
+                        value={dueTime}
+                        onChange={(event) => setDueTime(event.target.value)}
+                        disabled={!dueDate}
+                        aria-label="Hora límite"
+                      />
+                      {dueDate ? (
+                        <IconButton
+                          icon="x"
+                          label="Quitar fecha"
+                          size={14}
+                          onClick={() => {
+                            setDueDate("");
+                            setDueTime("");
+                          }}
+                        />
+                      ) : null}
                     </div>
                   </div>
-                  <div className="field-inline">
-                    <span className="field-inline-label">Fecha</span>
-                    <input
-                      type="date"
-                      className="input input-date"
-                      value={dueDate}
-                      onChange={(event) => {
-                        setDueDate(event.target.value);
-                        if (!event.target.value) setDueTime("");
-                      }}
-                      aria-label="Fecha límite"
-                    />
-                    <input
-                      type="time"
-                      className="input input-date"
-                      value={dueTime}
-                      onChange={(event) => setDueTime(event.target.value)}
-                      disabled={!dueDate}
-                      aria-label="Hora límite"
-                    />
-                    {dueDate ? (
-                      <IconButton
-                        icon="x"
-                        label="Quitar fecha"
-                        size={14}
-                        onClick={() => {
-                          setDueDate("");
-                          setDueTime("");
-                        }}
-                      />
-                    ) : null}
-                  </div>
-                </div>
+                  {dueTime ? (
+                    <p className="quick-add-reminder">
+                      <Icon name="clock" size={11} />
+                      Drako te avisará a las {dueTime}.
+                    </p>
+                  ) : null}
+                </>
               ) : null}
             </div>
           </div>
@@ -694,6 +713,12 @@ export function TasksView() {
                           </span>
                         ) : null}
                         {task.notes ? <span className="task-chip">{task.notes}</span> : null}
+                        {task.status === "pending" && task.dueTime ? (
+                          <span className="task-chip">
+                            <Icon name="clock" size={10} />
+                            Aviso
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                     <IconButton

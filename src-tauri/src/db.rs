@@ -156,6 +156,25 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
         )?;
     }
 
+    if version < 3 {
+        conn.execute_batch(
+            r#"
+            BEGIN;
+
+            -- Una tarea con hora es también un recordatorio. `reminded_at` evita
+            -- repetir el aviso y `snoozed_until` guarda el «posponer» sin tocar
+            -- la hora original de la tarea.
+            ALTER TABLE tasks ADD COLUMN reminded_at TEXT;
+            ALTER TABLE tasks ADD COLUMN snoozed_until TEXT;
+            CREATE INDEX IF NOT EXISTS idx_tasks_reminder
+                ON tasks(status, due_date, due_time);
+
+            PRAGMA user_version = 3;
+            COMMIT;
+            "#,
+        )?;
+    }
+
     seed_defaults(conn)?;
     Ok(())
 }
@@ -163,7 +182,7 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
 fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
     let now = now_iso();
 
-    let defaults: [(&str, &str); 12] = [
+    let defaults: [(&str, &str); 13] = [
         ("ai.provider", "none"),
         ("ai.baseUrl", DEFAULT_AI_BASE_URL),
         ("ai.model", DEFAULT_AI_MODEL),
@@ -172,6 +191,7 @@ fn seed_defaults(conn: &Connection) -> Result<(), AppError> {
         ("app.onboarding", "1"),
         ("island.enabled", "1"),
         ("island.digest.enabled", "1"),
+        ("reminders.enabled", "1"),
         ("app.closeBehavior", "keep-island"),
         // La lectura en voz alta siempre empieza apagada y solo habla a petición.
         ("voice.tts.enabled", "0"),
@@ -257,7 +277,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version");
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
 
         assert!(is_granted(&conn, "pc.system_info").expect("permiso"));
         assert!(!is_granted(&conn, "pc.read_files").expect("permiso"));

@@ -185,6 +185,8 @@ fn welcome_notice() -> IslandNotice {
         primary_label: "Abrir Drako".to_string(),
         metrics: Vec::new(),
         action: None,
+        task_id: None,
+        snooze_minutes: None,
     }
 }
 
@@ -402,6 +404,8 @@ fn digest_notice(digest: DailyDigest) -> IslandNotice {
             label,
             view: "activity".to_string(),
         }),
+        task_id: None,
+        snooze_minutes: None,
     }
 }
 
@@ -463,6 +467,8 @@ fn task_notice(conn: &Connection, today: &str) -> Result<Option<IslandNotice>, A
             label: "Ver tareas".to_string(),
             view: "tasks".to_string(),
         }),
+        task_id: None,
+        snooze_minutes: None,
     }))
 }
 
@@ -499,6 +505,8 @@ fn habit_notice(conn: &Connection, today: &str) -> Result<Option<IslandNotice>, 
             label: "Ver hábitos".to_string(),
             view: "habits".to_string(),
         }),
+        task_id: None,
+        snooze_minutes: None,
     }))
 }
 

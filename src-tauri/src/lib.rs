@@ -24,6 +24,7 @@ const AUTOSTART_ARG: &str = "--autostart";
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec![AUTOSTART_ARG]),
@@ -74,6 +75,10 @@ pub fn run() {
             // abierta cuando llegaron las 08:00.
             commands::island::start_daily_digest(app.handle().clone());
 
+            // Las tareas con hora se convierten en recordatorios: este hilo
+            // las vigila aunque la ventana principal esté oculta.
+            commands::reminders::start(app.handle().clone());
+
             // Al arrancar con Windows solo debe verse la isla. En un arranque
             // normal se muestra la principal y se le da el foco.
             let launched_at_startup = std::env::args().any(|arg| arg == AUTOSTART_ARG);
@@ -119,6 +124,7 @@ pub fn run() {
             commands::tasks::tasks_toggle,
             commands::tasks::tasks_delete,
             commands::tasks::tasks_clear_completed,
+            commands::reminders::tasks_snooze,
             commands::habits::habits_list,
             commands::habits::habits_create,
             commands::habits::habits_toggle_day,

@@ -87,7 +87,15 @@ pub(crate) fn apply_values(
 
     let changed = conn.execute(
         "UPDATE tasks SET title = ?2, notes = ?3, priority = ?4, due_date = ?5,
-                          due_time = ?6, updated_at = ?7
+                          due_time = ?6, updated_at = ?7,
+                          -- Si cambia la hora, el recordatorio vuelve a estar
+                          -- pendiente; si solo cambia el título, se conserva.
+                          reminded_at = CASE
+                              WHEN due_date IS NOT ?5 OR due_time IS NOT ?6
+                              THEN NULL ELSE reminded_at END,
+                          snoozed_until = CASE
+                              WHEN due_date IS NOT ?5 OR due_time IS NOT ?6
+                              THEN NULL ELSE snoozed_until END
          WHERE id = ?1",
         params![id, title, notes, priority, due_date, due_time, now],
     )?;

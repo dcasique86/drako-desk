@@ -106,6 +106,8 @@ export const tasksApi = {
     patch: Partial<NewTask> & { clearDueDate?: boolean; clearDueTime?: boolean },
   ) => call<Task>("tasks_update", { id, patch }),
   toggle: (id: string) => call<Task>("tasks_toggle", { id }),
+  /** Pospone el recordatorio sin cambiar la hora de la tarea. */
+  snooze: (id: string, minutes = 10) => call<Task>("tasks_snooze", { id, minutes }),
   remove: (id: string) => call<void>("tasks_delete", { id }),
   clearCompleted: () => call<number>("tasks_clear_completed"),
 };
@@ -425,6 +427,7 @@ const SETTINGS_DEFAULTS: Record<string, string> = {
   "ui.density": "comfortable",
   "island.enabled": "1",
   "island.digest.enabled": "1",
+  "reminders.enabled": "1",
   "app.closeBehavior": "keep-island",
   "voice.tts.enabled": "0",
   "voice.tts.voice": "",
@@ -546,6 +549,14 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       if (!task) throw new AppError("NOT_FOUND", "Tarea no encontrada");
       const patch = args.patch as Partial<NewTask>;
       Object.assign(task, patch, { updatedAt: nowIso() });
+      persist();
+      return as(task);
+    }
+    case "tasks_snooze": {
+      const task = d.tasks.find((t) => t.id === args.id);
+      if (!task) throw new AppError("NOT_FOUND", "Tarea no encontrada");
+      if (!task.dueTime) throw new AppError("INVALID", "La tarea no tiene recordatorio.");
+      task.updatedAt = nowIso();
       persist();
       return as(task);
     }

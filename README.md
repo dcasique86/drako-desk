@@ -4,12 +4,12 @@ Asistente personal de escritorio para Windows. Aplicación nativa (Tauri 2 + Rus
 interfaz React/TypeScript con CSS propio y almacenamiento local en SQLite.
 
 > **Estado:** versión inicial funcional (0.1.0). La interfaz, la navegación, las
-> tareas, los hábitos, el enfoque, la actividad, la memoria, los permisos y
-> **Drako Island** funcionan sobre una base de datos local real. La IA está
-> implementada para el chat, las propuestas de tareas, la extracción de memoria y
-> el dictado, pero requiere una clave propia. La voz y la lectura en voz alta ya
-> funcionan; el correo real es lo único que sigue pendiente de su fase. La app
-> nunca simula respuestas ni datos falsos.
+> tareas, los hábitos, el enfoque, la actividad, la memoria, los permisos,
+> **Drako Island** y los **recordatorios** funcionan sobre una base de datos local
+> real. La IA está implementada para el chat, las propuestas de tareas, la
+> extracción de memoria y el dictado, pero requiere una clave propia. La voz y la
+> lectura en voz alta ya funcionan; el correo real es lo único que sigue pendiente
+> de su fase. La app nunca simula respuestas ni datos falsos.
 
 ## Requisitos del equipo
 
@@ -104,6 +104,7 @@ src-tauri/
 | Voz: dictado STT y lectura TTS con SAPI | ✅ Fase 4 |
 | Probar conexión y elegir modelo desde Ajustes | ✅ |
 | Iniciar aplicaciones (`pc.launch_apps`) | ✅ Solo accesos directos del menú Inicio, con confirmación |
+| Recordatorios: tareas con hora avisan en la isla | ✅ Completar o posponer desde el aviso |
 
 ## Memoria y acciones de IA (Fase 3)
 
@@ -146,6 +147,23 @@ src-tauri/
   validados en Rust. Nunca rutas arbitrarias ni comandos; cada inicio pide
   confirmación con la ruta visible.
 
+## Recordatorios
+
+- **Una tarea con hora es un recordatorio.** No hay una entidad aparte: al poner
+  fecha y hora, Drako avisa a esa hora. Sin hora no hay aviso.
+- **Accionable desde la isla.** El aviso ofrece «Hecho», «Posponer 10 min» y
+  «Ver tarea». Posponer no cambia la hora original: solo mueve el aviso.
+- **No se pierde.** El aviso de un recordatorio no se cierra solo; espera a que
+  lo atiendas. Los que quedaron más de 6 horas atrás se descartan para no
+  acumular avisos viejos al abrir la app.
+- **Si la isla está apagada**, se usa una notificación de Windows. En la build de
+  desarrollo Windows no registra el identificador de la app, así que la
+  notificación puede no aparecer: es una limitación del modo desarrollo, no del
+  código.
+- **La app debe estar en ejecución.** El inicio automático de la build instalada
+  cubre el caso normal.
+- **Ajuste.** «Recordatorios de tareas» en Ajustes → Isla.
+
 ## Mascota viva
 
 - **Un solo motor, todas las caras.** La barra lateral, la barra de título, el chat y
@@ -187,10 +205,11 @@ Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 62 pruebas (validación de fechas y memoria, parseo de planes
+- `cargo test --lib`: 71 pruebas (validación de fechas y memoria, parseo de planes
   y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
   resumen diario de la isla, rutas, esquema, permisos, WAV y remuestreo de voz,
-  presupuesto de dictado, listado de modelos, accesos directos y expresiones).
+  presupuesto de dictado, listado de modelos, accesos directos, expresiones y
+  recordatorios).
 - `cargo clippy --all-targets` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
@@ -220,6 +239,11 @@ Comprobado en este equipo (Windows 11, build 26300):
 - Mascota: las 12 expresiones se compararon una a una con los SVG aprobados en
   `/drako-faces.html`; parpadeo, mirada, boca y reacciones se verificaron en el
   navegador, y el interruptor de movimiento reducido desactiva toda animación.
+- Recordatorio real: una tarea creada para dentro de 45 s en la base de uso diario
+  fue marcada por el planificador a la hora exacta (`reminded_at` quedó
+  registrado) y no se repitió. La tarea de prueba se borró después.
+- Migración `user_version` 2 → 3: las columnas `reminded_at` y `snoozed_until`
+  se añaden sin tocar las tareas existentes.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 

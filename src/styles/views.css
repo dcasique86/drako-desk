@@ -674,6 +674,15 @@
   padding: 6px 0 8px;
 }
 
+.quick-add-reminder {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 4px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
 .field-inline {
   display: flex;
   align-items: center;

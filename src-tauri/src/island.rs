@@ -104,6 +104,7 @@ pub struct IslandAction {
 
 /// Aviso mostrado por la isla. `kind` decide el tono del encabezado y
 /// `mood` la expresión de Drako. `metrics` solo lo usa el resumen diario.
+/// `task_id` convierte el aviso en un recordatorio accionable.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandNotice {
@@ -115,6 +116,10 @@ pub struct IslandNotice {
     pub primary_label: String,
     pub metrics: Vec<DigestMetric>,
     pub action: Option<IslandAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snooze_minutes: Option<i64>,
 }
 
 /// Crea la isla oculta, la coloca arriba en el centro y, si corresponde,
