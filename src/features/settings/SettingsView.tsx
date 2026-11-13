@@ -36,10 +36,10 @@ import type {
   VoiceOption,
 } from "@/lib/types";
 
-type Tab = "general" | "ai" | "voice" | "memory" | "permissions" | "data";
+export type SettingsTab = "general" | "ai" | "voice" | "memory" | "permissions" | "data";
 
 const TABS: {
-  id: Tab;
+  id: SettingsTab;
   label: string;
   icon: "settings" | "sparkles" | "mic" | "brain" | "shield" | "memory";
 }[] = [
@@ -85,8 +85,12 @@ interface ModelProbe {
   error?: string;
 }
 
-export function SettingsView() {
-  const [tab, setTab] = useState<Tab>("general");
+export function SettingsView({
+  openTab,
+}: {
+  openTab?: { tab: SettingsTab; nonce: number } | null;
+}) {
+  const [tab, setTab] = useState<SettingsTab>(openTab?.tab ?? "general");
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [config, setConfig] = useState<AiConfig | null>(null);
   const [provider, setProvider] = useState("none");
@@ -118,6 +122,11 @@ export function SettingsView() {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [modelFilter, setModelFilter] = useState("");
   const [loading, setLoading] = useState(true);
+
+  // La búsqueda global puede pedir una pestaña concreta (por ejemplo, Memoria).
+  useEffect(() => {
+    if (openTab?.tab) setTab(openTab.tab);
+  }, [openTab]);
 
   const confirm = useConfirm();
   const toast = useToast();

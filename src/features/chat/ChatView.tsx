@@ -41,7 +41,13 @@ function formatVoiceTime(ms: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
-export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
+export function ChatView({
+  onNavigate,
+  conversationTarget,
+}: {
+  onNavigate: (view: ViewId) => void;
+  conversationTarget?: { id: string; nonce: number } | null;
+}) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -73,6 +79,8 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const voiceSession = useRef(0);
+  // Evita recargar dos veces la conversación que pide la paleta al montar.
+  const handledOpen = useRef<number>(conversationTarget?.nonce ?? -1);
   const voicePhaseRef = useRef<VoicePhase>("idle");
   const transcribingRef = useRef(false);
   const finishVoiceRef = useRef<() => Promise<void>>(async () => {});
@@ -120,9 +128,10 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
           loadVoicePreferences(),
         ]);
         if (!alive) return;
-        if (list[0]) {
-          setActiveId(list[0].id);
-          await loadMessages(list[0].id);
+        const preferred = conversationTarget?.id ?? list[0]?.id;
+        if (preferred) {
+          setActiveId(preferred);
+          await loadMessages(preferred);
         }
       } catch (err) {
         toast.push(err instanceof AppError ? err.message : "No se pudo cargar el chat", "danger");
@@ -135,6 +144,18 @@ export function ChatView({ onNavigate }: { onNavigate: (view: ViewId) => void })
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Si el chat ya estaba abierto, la paleta no lo vuelve a montar: hay que
+  // cambiar de conversación aquí. Al montar, el efecto de carga ya la eligió.
+  useEffect(() => {
+    if (!conversationTarget) return;
+    if (handledOpen.current === conversationTarget.nonce) return;
+    handledOpen.current = conversationTarget.nonce;
+    setActiveId(conversationTarget.id);
+    setHistoryOpen(false);
+    setErrorMessage(null);
+    void loadMessages(conversationTarget.id).catch(() => undefined);
+  }, [conversationTarget, loadMessages]);
 
   // Los candidatos de memoria llegan después de la respuesta, cuando la
   // extracción terminó. Nunca se confirman solos: se muestran aquí.

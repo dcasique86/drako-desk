@@ -419,3 +419,44 @@ export interface IslandNotice {
 }
 
 export type IslandMode = "compact" | "notice" | "expanded";
+
+/* ------------------------------------------------------------------ */
+/* Búsqueda global                                                    */
+/* ------------------------------------------------------------------ */
+
+export interface SearchTaskHit {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  dueDate: string | null;
+  dueTime: string | null;
+}
+
+export interface SearchHabitHit {
+  id: string;
+  name: string;
+  archived: boolean;
+}
+
+export interface SearchMemoryHit {
+  id: string;
+  content: string;
+  kind: string;
+}
+
+export interface SearchMessageHit {
+  id: string;
+  conversationId: string;
+  conversationTitle: string;
+  content: string;
+  role: MessageRole;
+  createdAt: string;
+}
+
+/** Resultados agrupados por tipo, en el orden en que se muestran. */
+export interface SearchResults {
+  tasks: SearchTaskHit[];
+  habits: SearchHabitHit[];
+  memories: SearchMemoryHit[];
+  messages: SearchMessageHit[];
+}

@@ -175,6 +175,122 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
         )?;
     }
 
+    if version < 4 {
+        conn.execute_batch(
+            r#"
+            BEGIN;
+
+            -- Índice de búsqueda global. Las columnas UNINDEXED guardan la
+            -- referencia; `parent_id` permite limpiar los mensajes cuando se
+            -- borra su conversación en cascada.
+            CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+                kind UNINDEXED,
+                ref_id UNINDEXED,
+                parent_id UNINDEXED,
+                title,
+                body,
+                tokenize = 'unicode61 remove_diacritics 2'
+            );
+
+            -- Tareas: título y notas.
+            CREATE TRIGGER IF NOT EXISTS tasks_search_insert
+            AFTER INSERT ON tasks BEGIN
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('task', new.id, '', new.title, coalesce(new.notes, ''));
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS tasks_search_update
+            AFTER UPDATE OF title, notes ON tasks BEGIN
+                DELETE FROM search_fts WHERE kind = 'task' AND ref_id = old.id;
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('task', new.id, '', new.title, coalesce(new.notes, ''));
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS tasks_search_delete
+            AFTER DELETE ON tasks BEGIN
+                DELETE FROM search_fts WHERE kind = 'task' AND ref_id = old.id;
+            END;
+
+            -- Hábitos: nombre.
+            CREATE TRIGGER IF NOT EXISTS habits_search_insert
+            AFTER INSERT ON habits BEGIN
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('habit', new.id, '', new.name, '');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS habits_search_update
+            AFTER UPDATE OF name ON habits BEGIN
+                DELETE FROM search_fts WHERE kind = 'habit' AND ref_id = old.id;
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('habit', new.id, '', new.name, '');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS habits_search_delete
+            AFTER DELETE ON habits BEGIN
+                DELETE FROM search_fts WHERE kind = 'habit' AND ref_id = old.id;
+            END;
+
+            -- Recuerdos: contenido.
+            CREATE TRIGGER IF NOT EXISTS memories_search_insert
+            AFTER INSERT ON memories BEGIN
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('memory', new.id, '', new.content, '');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS memories_search_update
+            AFTER UPDATE OF content ON memories BEGIN
+                DELETE FROM search_fts WHERE kind = 'memory' AND ref_id = old.id;
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('memory', new.id, '', new.content, '');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS memories_search_delete
+            AFTER DELETE ON memories BEGIN
+                DELETE FROM search_fts WHERE kind = 'memory' AND ref_id = old.id;
+            END;
+
+            -- Mensajes: solo el contenido, no el título de la conversación.
+            CREATE TRIGGER IF NOT EXISTS messages_search_insert
+            AFTER INSERT ON messages BEGIN
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('message', new.id, new.conversation_id, '', new.content);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS messages_search_update
+            AFTER UPDATE OF content ON messages BEGIN
+                DELETE FROM search_fts WHERE kind = 'message' AND ref_id = old.id;
+                INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+                VALUES ('message', new.id, new.conversation_id, '', new.content);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS messages_search_delete
+            AFTER DELETE ON messages BEGIN
+                DELETE FROM search_fts WHERE kind = 'message' AND ref_id = old.id;
+            END;
+
+            -- La cascada de SQLite no siempre dispara los triggers de mensajes;
+            -- este los limpia por conversación.
+            CREATE TRIGGER IF NOT EXISTS conversations_search_delete
+            AFTER DELETE ON conversations BEGIN
+                DELETE FROM search_fts WHERE kind = 'message' AND parent_id = old.id;
+            END;
+
+            -- Índice inicial de los datos que ya existían.
+            INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+            SELECT 'task', id, '', title, coalesce(notes, '') FROM tasks;
+            INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+            SELECT 'habit', id, '', name, '' FROM habits;
+            INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+            SELECT 'memory', id, '', content, '' FROM memories;
+            INSERT INTO search_fts (kind, ref_id, parent_id, title, body)
+            SELECT 'message', id, conversation_id, '', content FROM messages;
+
+            PRAGMA user_version = 4;
+            COMMIT;
+            "#,
+        )?;
+    }
+
     seed_defaults(conn)?;
     Ok(())
 }
@@ -277,7 +393,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version");
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
 
         assert!(is_granted(&conn, "pc.system_info").expect("permiso"));
         assert!(!is_granted(&conn, "pc.read_files").expect("permiso"));

@@ -6,10 +6,12 @@ import { isDesktop } from "@/lib/bridge";
 export function Sidebar({
   current,
   onNavigate,
+  onSearch,
   version,
 }: {
   current: ViewId;
   onNavigate: (view: ViewId) => void;
+  onSearch: () => void;
   version: string;
 }) {
   return (
@@ -22,6 +24,19 @@ export function Sidebar({
           <span className="brand-name">Drako</span>
           <span className="brand-sub">Desk</span>
         </div>
+      </div>
+
+      <div className="nav nav-search">
+        <button
+          type="button"
+          className="nav-item"
+          onClick={onSearch}
+          title="Buscar (Ctrl+K)"
+        >
+          <Icon name="search" />
+          <span>Buscar</span>
+          <kbd className="nav-kbd">Ctrl K</kbd>
+        </button>
       </div>
 
       {NAV_GROUPS.map((group) => (

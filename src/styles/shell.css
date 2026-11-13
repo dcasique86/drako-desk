@@ -199,6 +199,16 @@
   gap: 2px;
 }
 
+.nav-search {
+  margin-top: 10px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.nav-search .nav-kbd {
+  opacity: 1;
+}
+
 .nav-label {
   font-size: 10px;
   font-weight: 600;

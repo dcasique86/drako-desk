@@ -125,6 +125,7 @@ pub fn run() {
             commands::tasks::tasks_delete,
             commands::tasks::tasks_clear_completed,
             commands::reminders::tasks_snooze,
+            commands::search::search_all,
             commands::habits::habits_list,
             commands::habits::habits_create,
             commands::habits::habits_toggle_day,

@@ -9,6 +9,7 @@ pub mod memory;
 pub mod pc;
 pub mod permissions;
 pub mod reminders;
+pub mod search;
 pub mod settings;
 pub mod tasks;
 pub mod voice;

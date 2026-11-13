@@ -105,6 +105,7 @@ src-tauri/
 | Probar conexión y elegir modelo desde Ajustes | ✅ |
 | Iniciar aplicaciones (`pc.launch_apps`) | ✅ Solo accesos directos del menú Inicio, con confirmación |
 | Recordatorios: tareas con hora avisan en la isla | ✅ Completar o posponer desde el aviso |
+| Búsqueda global `Ctrl+K`: tareas, hábitos, recuerdos y mensajes | ✅ Índice FTS5 local, resultados agrupados |
 
 ## Memoria y acciones de IA (Fase 3)
 
@@ -164,6 +165,31 @@ src-tauri/
   cubre el caso normal.
 - **Ajuste.** «Recordatorios de tareas» en Ajustes → Isla.
 
+## Búsqueda global
+
+- **`Ctrl+K` en cualquier vista.** Abre la paleta; el mismo atajo la cierra, igual
+  que `Esc`. El botón «Buscar» de la barra lateral hace lo mismo.
+- **Todo se busca en local.** SQLite FTS5 indexa títulos y notas de tareas, nombres
+  de hábitos, recuerdos y mensajes. No hay nube, ni claves, ni dependencias nuevas:
+  la consulta sale de la base que ya existe.
+- **Búsqueda tolerante.** Cada palabra se busca como prefijo y deben aparecer
+  todas; los acentos no importan («azucar» encuentra «azúcar»). Las palabras vacías
+  del español («el», «de», «que»…) se descartan cuando hay más de una.
+- **Resultados agrupados.** Tareas, Hábitos, Recuerdos y Mensajes, con seis como
+  máximo por grupo y ordenados por relevancia. Las coincidencias se resaltan.
+- **Acción desde el resultado.** `Enter` o un clic abren el elemento en su sitio:
+  tarea → Tareas, hábito → Hábitos, recuerdo → Ajustes → Memoria y mensaje → Chat
+  con esa conversación ya seleccionada. Las flechas mueven la selección.
+- **Consultas seguras.** El texto se convierte en tokens alfanuméricos (máximo 8
+  palabras y 120 caracteres) y viaja como parámetro `MATCH`; nunca se interpola en
+  el SQL. Un intento de inyección se trata como una búsqueda sin resultados.
+- **El índice se mantiene solo.** Disparadores en `tasks`, `habits`, `memories`,
+  `messages` y `conversations` lo actualizan al crear, editar y borrar. La
+  migración `user_version` 3 → 4 indexa además los datos que ya existían.
+- **Modo navegador.** El mock busca sobre `localStorage` con la misma
+  normalización (minúsculas y sin acentos) para poder revisar el diseño sin
+  backend.
+
 ## Mascota viva
 
 - **Un solo motor, todas las caras.** La barra lateral, la barra de título, el chat y
@@ -198,18 +224,19 @@ Ruta por defecto en Windows:
 `%APPDATA%\com.drako.desk\drako.db` (WAL activo). Se puede ver en **Ajustes → Datos**.
 
 Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
-`conversations`, `messages`, `memories`, `permissions`.
+`conversations`, `messages`, `memories`, `permissions` y el índice de búsqueda
+`search_fts` (tabla virtual FTS5, reconstruible desde las demás).
 
 ## Verificación (0.1.0)
 
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 71 pruebas (validación de fechas y memoria, parseo de planes
+- `cargo test --lib`: 76 pruebas (validación de fechas y memoria, parseo de planes
   y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
   resumen diario de la isla, rutas, esquema, permisos, WAV y remuestreo de voz,
-  presupuesto de dictado, listado de modelos, accesos directos, expresiones y
-  recordatorios).
+  presupuesto de dictado, listado de modelos, accesos directos, expresiones,
+  recordatorios y búsqueda FTS5).
 - `cargo clippy --all-targets` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
@@ -244,6 +271,18 @@ Comprobado en este equipo (Windows 11, build 26300):
   registrado) y no se repitió. La tarea de prueba se borró después.
 - Migración `user_version` 2 → 3: las columnas `reminded_at` y `snoozed_until`
   se añaden sin tocar las tareas existentes.
+- Migración `user_version` 3 → 4 aplicada sobre la base de uso diario:
+  `user_version = 4` y `search_fts` con las filas que ya existían (1 hábito,
+  1 recuerdo y 8 mensajes en este equipo). `MATCH` por prefijo devolvió «tomar
+  agua», «respuestas cortas» y los mensajes «hola»; los disparadores mantienen el
+  índice al editar y borrar.
+- Búsqueda global en el navegador integrado: `Ctrl+K` abre y cierra, `Esc` cierra,
+  las flechas mueven la selección y `Enter` abre el resultado. Tarea → Tareas,
+  hábito → Hábitos, recuerdo → Ajustes → Memoria y mensaje → Chat con su
+  conversación seleccionada (se comprobó con dos conversaciones: la elegida
+  sustituye a la más reciente). «azucar» encontró «azúcar» y los acentos no
+  afectaron al resto. Sin errores de consola; los datos de prueba se borraron del
+  mock al terminar.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 

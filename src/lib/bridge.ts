@@ -33,6 +33,7 @@ import type {
   MemoryPatch,
   NewTask,
   PermissionKey,
+  SearchResults,
   SpeechEndedEvent,
   SystemInfo,
   Task,
@@ -392,6 +393,14 @@ export const drakoApi = {
   },
 };
 
+/* ------------------------------------------------------------------ */
+/* Búsqueda global                                                     */
+/* ------------------------------------------------------------------ */
+
+export const searchApi = {
+  all: (query: string) => call<SearchResults>("search_all", { query }),
+};
+
 /* ================================================================== */
 /* Backend de navegador (solo desarrollo de UI)                        */
 /* ================================================================== */
@@ -440,6 +449,14 @@ function uid(): string {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/** Minúsculas y sin acentos, para que el mock se parezca a FTS5. */
+function normalizeSearch(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
 
 function normalizeTask(raw: Task): Task {
@@ -966,6 +983,51 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       throw new AppError("NOT_DESKTOP", "Abrir rutas requiere la app de escritorio.");
     case "drako_mood":
       return as(undefined);
+    case "search_all": {
+      const query = String(args.query ?? "").trim();
+      const empty: SearchResults = { tasks: [], habits: [], memories: [], messages: [] };
+      if (query.length < 2) return as(empty);
+
+      const terms = normalizeSearch(query).split(/\s+/).filter(Boolean);
+      const matches = (text: string) => {
+        const hay = normalizeSearch(text);
+        return terms.every((term) => hay.includes(term));
+      };
+      const limit = 6;
+
+      return as({
+        tasks: d.tasks
+          .filter((task) => matches(`${task.title} ${task.notes ?? ""}`))
+          .slice(0, limit)
+          .map(({ id, title, status, dueDate, dueTime }) => ({
+            id,
+            title,
+            status,
+            dueDate,
+            dueTime,
+          })),
+        habits: d.habits
+          .filter((habit) => matches(habit.name))
+          .slice(0, limit)
+          .map(({ id, name, archived }) => ({ id, name, archived })),
+        memories: d.memories
+          .filter((memory) => matches(memory.content))
+          .slice(0, limit)
+          .map(({ id, content, kind }) => ({ id, content, kind })),
+        messages: d.messages
+          .filter((message) => matches(message.content))
+          .slice(0, limit)
+          .map((message) => ({
+            id: message.id,
+            conversationId: message.conversationId,
+            conversationTitle:
+              d.conversations.find((c) => c.id === message.conversationId)?.title ?? "",
+            content: message.content,
+            role: message.role,
+            createdAt: message.createdAt,
+          })),
+      });
+    }
     default:
       throw new AppError("UNKNOWN_COMMAND", `Comando no soportado: ${cmd}`);
   }
