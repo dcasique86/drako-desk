@@ -291,6 +291,30 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
         )?;
     }
 
+    if version < 5 {
+        conn.execute_batch(
+            r#"
+            BEGIN;
+
+            -- Registro local de lo que Drako hizo sobre Windows. Es una tabla
+            -- independiente: no toca tareas, hábitos ni mensajes.
+            CREATE TABLE IF NOT EXISTS action_log (
+                id         TEXT PRIMARY KEY,
+                kind       TEXT NOT NULL,
+                target     TEXT NOT NULL,
+                detail     TEXT,
+                result     TEXT NOT NULL CHECK (result IN ('ok','denied','error')),
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_action_log_created
+                ON action_log(created_at DESC);
+
+            PRAGMA user_version = 5;
+            COMMIT;
+            "#,
+        )?;
+    }
+
     seed_defaults(conn)?;
     Ok(())
 }
@@ -393,7 +417,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version");
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
 
         assert!(is_granted(&conn, "pc.system_info").expect("permiso"));
         assert!(!is_granted(&conn, "pc.read_files").expect("permiso"));

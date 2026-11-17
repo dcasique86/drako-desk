@@ -1771,6 +1771,74 @@
   word-break: break-all;
 }
 
+/* Registro de acciones (Ajustes → Datos) */
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.audit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.audit-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+}
+
+.audit-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.audit-target {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-meta {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.audit-detail {
+  color: var(--danger);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+
+.audit-empty {
+  margin: 0;
+  padding: 14px 4px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+
 /* ---------------- Ajustes ---------------- */
 
 .settings-layout {

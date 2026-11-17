@@ -460,3 +460,21 @@ export interface SearchResults {
   memories: SearchMemoryHit[];
   messages: SearchMessageHit[];
 }
+
+/* ------------------------------------------------------------------ */
+/* Registro de acciones sobre Windows                                 */
+/* ------------------------------------------------------------------ */
+
+export type ActionKind = "open_path" | "launch_app";
+export type ActionResult = "ok" | "denied" | "error";
+
+export interface ActionLogEntry {
+  id: string;
+  kind: ActionKind;
+  /** Ruta abierta o acceso directo iniciado. */
+  target: string;
+  /** Motivo cuando el resultado no es `ok`. */
+  detail: string | null;
+  result: ActionResult;
+  createdAt: string;
+}

@@ -10,6 +10,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ActionLogEntry,
   ActionProposal,
   ActivityReport,
   AiConfig,
@@ -399,6 +400,17 @@ export const drakoApi = {
 
 export const searchApi = {
   all: (query: string) => call<SearchResults>("search_all", { query }),
+};
+
+/* ------------------------------------------------------------------ */
+/* Registro de acciones sobre Windows                                  */
+/* ------------------------------------------------------------------ */
+
+export const auditApi = {
+  /** Las últimas 100 acciones, de la más reciente a la más antigua. */
+  list: () => call<ActionLogEntry[]>("audit_list"),
+  /** Borra todo el registro y devuelve cuántas entradas había. */
+  clear: () => call<number>("audit_clear"),
 };
 
 /* ================================================================== */
@@ -981,6 +993,10 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       throw new AppError("NOT_DESKTOP", "Iniciar aplicaciones requiere la app de escritorio.");
     case "pc_open_path":
       throw new AppError("NOT_DESKTOP", "Abrir rutas requiere la app de escritorio.");
+    case "audit_list":
+      return as([] as ActionLogEntry[]);
+    case "audit_clear":
+      return as(0);
     case "drako_mood":
       return as(undefined);
     case "search_all": {

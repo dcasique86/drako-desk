@@ -5,6 +5,7 @@ use chrono::{DateTime, Local};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::commands::audit;
 use crate::db;
 use crate::error::AppError;
 use crate::models::{DirEntry, DirListing, DirectoryRoot, LaunchApp, SystemInfo};
@@ -332,16 +333,40 @@ pub fn pc_open_path(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<(), AppError> {
-    {
+    if let Err(err) = {
         let conn = state.conn()?;
-        db::require_permission(&conn, "pc.open_paths")?;
+        db::require_permission(&conn, "pc.open_paths")
+    } {
+        let shown = display_path(Path::new(&path));
+        let conn = state.conn()?;
+        let _ = audit::record(&conn, "open_path", &shown, Some(&err.message), "denied");
+        return Err(err);
     }
 
-    let target = ensure_allowed(Path::new(&path), &state.data_dir)?;
+    let target = match ensure_allowed(Path::new(&path), &state.data_dir) {
+        Ok(target) => target,
+        Err(err) => {
+            let shown = display_path(Path::new(&path));
+            let conn = state.conn()?;
+            let _ = audit::record(&conn, "open_path", &shown, Some(&err.message), "error");
+            return Err(err);
+        }
+    };
 
-    app.opener()
-        .open_path(target.to_string_lossy().to_string(), None::<&str>)
-        .map_err(|err| AppError::new("OPEN_PATH", format!("No se pudo abrir la ruta: {err}")))
+    let shown = display_path(&target);
+    match app.opener().open_path(shown.clone(), None::<&str>) {
+        Ok(()) => {
+            let conn = state.conn()?;
+            let _ = audit::record(&conn, "open_path", &shown, None, "ok");
+            Ok(())
+        }
+        Err(err) => {
+            let message = format!("No se pudo abrir la ruta: {err}");
+            let conn = state.conn()?;
+            let _ = audit::record(&conn, "open_path", &shown, Some(&message), "error");
+            Err(AppError::new("OPEN_PATH", message))
+        }
+    }
 }
 
 #[tauri::command]
@@ -367,24 +392,43 @@ pub fn pc_launch_app(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<(), AppError> {
-    {
+    if let Err(err) = {
         let conn = state.conn()?;
-        db::require_permission(&conn, "pc.launch_apps")?;
+        db::require_permission(&conn, "pc.launch_apps")
+    } {
+        let shown = display_path(Path::new(&path));
+        let conn = state.conn()?;
+        let _ = audit::record(&conn, "launch_app", &shown, Some(&err.message), "denied");
+        return Err(err);
     }
 
-    let target = ensure_start_menu_shortcut(Path::new(&path))?;
+    let target = match ensure_start_menu_shortcut(Path::new(&path)) {
+        Ok(target) => target,
+        Err(err) => {
+            let shown = display_path(Path::new(&path));
+            let conn = state.conn()?;
+            let _ = audit::record(&conn, "launch_app", &shown, Some(&err.message), "error");
+            return Err(err);
+        }
+    };
 
     // Abrir el `.lnk` con el manejador del sistema es lo mismo que hacer
     // doble clic: Windows resuelve el destino. Nunca se ejecuta una ruta
     // arbitraria ni se pasa por una shell.
-    app.opener()
-        .open_path(target.to_string_lossy().to_string(), None::<&str>)
-        .map_err(|err| {
-            AppError::new(
-                "LAUNCH_APP",
-                format!("No se pudo iniciar la aplicación: {err}"),
-            )
-        })
+    let shown = display_path(&target);
+    match app.opener().open_path(shown.clone(), None::<&str>) {
+        Ok(()) => {
+            let conn = state.conn()?;
+            let _ = audit::record(&conn, "launch_app", &shown, None, "ok");
+            Ok(())
+        }
+        Err(err) => {
+            let message = format!("No se pudo iniciar la aplicación: {err}");
+            let conn = state.conn()?;
+            let _ = audit::record(&conn, "launch_app", &shown, Some(&message), "error");
+            Err(AppError::new("LAUNCH_APP", message))
+        }
+    }
 }
 
 #[cfg(test)]

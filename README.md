@@ -106,6 +106,7 @@ src-tauri/
 | Iniciar aplicaciones (`pc.launch_apps`) | ✅ Solo accesos directos del menú Inicio, con confirmación |
 | Recordatorios: tareas con hora avisan en la isla | ✅ Completar o posponer desde el aviso |
 | Búsqueda global `Ctrl+K`: tareas, hábitos, recuerdos y mensajes | ✅ Índice FTS5 local, resultados agrupados |
+| Auditoría de acciones sobre Windows | ✅ Registro local de rutas abiertas y apps iniciadas |
 
 ## Memoria y acciones de IA (Fase 3)
 
@@ -190,6 +191,21 @@ src-tauri/
   normalización (minúsculas y sin acentos) para poder revisar el diseño sin
   backend.
 
+## Registro de acciones
+
+- **Qué queda anotado.** Cada vez que Drako abre una ruta o inicia una aplicación
+  desde Mi PC, se guarda la ruta, la hora y el resultado. Es un historial local,
+  sin telemetría.
+- **También lo que no salió.** Si faltaba un permiso o la ruta estaba fuera de las
+  carpetas permitidas, la entrada queda como «Denegado» o «Error» con el motivo a
+  la vista. Sirve para entender por qué una acción no ocurrió.
+- **Qué no se registra.** El contenido de los archivos, las carpetas que solo se
+  exploran y cualquier lectura que no sea una acción confirmada.
+- **Acotado por diseño.** Se conservan las últimas 500 acciones; Ajustes muestra
+  las 100 más recientes. No crece sin límite ni se sincroniza con nada.
+- **Se borra cuando quieras.** Ajustes → Datos → «Borrar registro», con
+  confirmación. Las próximas acciones se siguen anotando.
+
 ## Mascota viva
 
 - **Un solo motor, todas las caras.** La barra lateral, la barra de título, el chat y
@@ -216,6 +232,7 @@ src-tauri/
 - Rutas del explorador limitadas por canonicalización a Escritorio, Documentos,
   Descargas, Imágenes, Música, Vídeos y al directorio de datos de la app.
 - Acciones sensibles con confirmación explícita y ruta visible.
+- Cada acción sobre Windows queda en un registro local visible y borrable.
 - Sin telemetría.
 
 ## Datos
@@ -224,19 +241,19 @@ Ruta por defecto en Windows:
 `%APPDATA%\com.drako.desk\drako.db` (WAL activo). Se puede ver en **Ajustes → Datos**.
 
 Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
-`conversations`, `messages`, `memories`, `permissions` y el índice de búsqueda
-`search_fts` (tabla virtual FTS5, reconstruible desde las demás).
+`conversations`, `messages`, `memories`, `permissions`, `action_log` y el índice
+de búsqueda `search_fts` (tabla virtual FTS5, reconstruible desde las demás).
 
 ## Verificación (0.1.0)
 
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 76 pruebas (validación de fechas y memoria, parseo de planes
+- `cargo test --lib`: 80 pruebas (validación de fechas y memoria, parseo de planes
   y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
   resumen diario de la isla, rutas, esquema, permisos, WAV y remuestreo de voz,
   presupuesto de dictado, listado de modelos, accesos directos, expresiones,
-  recordatorios y búsqueda FTS5).
+  recordatorios, búsqueda FTS5 y registro de acciones).
 - `cargo clippy --all-targets` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
@@ -283,6 +300,12 @@ Comprobado en este equipo (Windows 11, build 26300):
   sustituye a la más reciente). «azucar» encontró «azúcar» y los acentos no
   afectaron al resto. Sin errores de consola; los datos de prueba se borraron del
   mock al terminar.
+- Migración `user_version` 4 → 5 aplicada sobre la base de uso diario:
+  `user_version = 5` con la tabla `action_log` y su índice, vacía al empezar.
+- Registro de acciones en el navegador integrado: la vista muestra ruta, tipo,
+  hora relativa, resultado y motivo; «Borrar registro» pide confirmación, deja la
+  lista vacía y avisa con un toast; el botón se desactiva cuando no hay entradas.
+  Sin errores de consola y con el mock restaurado al terminar.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 
@@ -291,5 +314,4 @@ Comprobado en este equipo (Windows 11, build 26300):
 1. Ajustar los prompts con más conversaciones reales y seguir usando «Probar
    conexión» para elegir modelos cuando el proveedor esté saturado.
 2. Correo: IMAP/SMTP primero, Microsoft Graph después, con OAuth y permiso propio.
-3. Registro de auditoría visible para las acciones sobre Windows.
-4. Firmar el instalador y configurar actualizaciones.
+3. Firmar el instalador y configurar actualizaciones.

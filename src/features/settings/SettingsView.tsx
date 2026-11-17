@@ -14,6 +14,7 @@ import {
 } from "@/components/ui";
 import {
   AppError,
+  auditApi,
   getAutostart,
   isDesktop,
   memoryApi,
@@ -24,8 +25,9 @@ import {
   voiceApi,
 } from "@/lib/bridge";
 import { PERMISSION_DEFINITIONS } from "@/lib/permissions";
-import { formatDateTime, formatFullDate, todayKey } from "@/lib/time";
+import { formatDateTime, formatFullDate, relativeTime, todayKey } from "@/lib/time";
 import type {
+  ActionLogEntry,
   AiConfig,
   AiConnectionTest,
   AiModelInfo,
@@ -65,6 +67,23 @@ const DIGEST_KEY = "island.digest.enabled";
 const REMINDERS_KEY = "reminders.enabled";
 const TTS_ENABLED_KEY = "voice.tts.enabled";
 const TTS_VOICE_KEY = "voice.tts.voice";
+
+const ACTION_KIND: Record<
+  ActionLogEntry["kind"],
+  { label: string; icon: "external" | "pc" }
+> = {
+  open_path: { label: "Abrir ruta", icon: "external" },
+  launch_app: { label: "Iniciar aplicación", icon: "pc" },
+};
+
+const ACTION_RESULT: Record<
+  ActionLogEntry["result"],
+  { label: string; tone: "success" | "warning" | "danger" }
+> = {
+  ok: { label: "Hecho", tone: "success" },
+  denied: { label: "Denegado", tone: "warning" },
+  error: { label: "Error", tone: "danger" },
+};
 
 const MEMORY_KINDS: { value: MemoryKind; label: string; hint: string }[] = [
   { value: "preference", label: "Preferencia", hint: "Gustos y forma de trabajar" },
@@ -111,6 +130,8 @@ export function SettingsView({
   const [editMemoryExpiry, setEditMemoryExpiry] = useState("");
   const [cleaningMemories, setCleaningMemories] = useState(false);
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
+  const [actionLog, setActionLog] = useState<ActionLogEntry[]>([]);
+  const [clearingLog, setClearingLog] = useState(false);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
@@ -135,12 +156,13 @@ export function SettingsView({
     let alive = true;
     (async () => {
       try {
-        const [all, aiConfig, perms, memoryList, systemInfo] = await Promise.all([
+        const [all, aiConfig, perms, memoryList, systemInfo, log] = await Promise.all([
           settingsApi.all(),
           settingsApi.aiConfig(),
           permissionsApi.list(),
           memoryApi.list(),
           pcApi.systemInfo().catch(() => null),
+          auditApi.list().catch(() => []),
         ]);
         if (!alive) return;
         setSettings(all);
@@ -151,6 +173,7 @@ export function SettingsView({
         setPermissions(perms);
         setMemories(memoryList);
         setInfo(systemInfo);
+        setActionLog(log);
 
         if (isDesktop) {
           try {
@@ -172,6 +195,52 @@ export function SettingsView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // El registro se refresca al abrir la pestaña de Datos: así refleja las
+  // acciones hechas desde que se abrió Ajustes.
+  useEffect(() => {
+    if (tab !== "data") return;
+    let alive = true;
+    auditApi
+      .list()
+      .then((log) => {
+        if (alive) setActionLog(log);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [tab]);
+
+  const clearActionLog = async () => {
+    const ok = await confirm({
+      title: "Borrar el registro de acciones",
+      description:
+        "Se borrarán todas las entradas guardadas en este equipo. Drako seguirá registrando las próximas acciones.",
+      confirmLabel: "Borrar registro",
+      tone: "danger",
+    });
+    if (!ok) return;
+
+    setClearingLog(true);
+    try {
+      const removed = await auditApi.clear();
+      setActionLog([]);
+      toast.push(
+        removed === 0
+          ? "El registro ya estaba vacío"
+          : `Registro borrado (${removed} ${removed === 1 ? "acción" : "acciones"})`,
+        "success",
+      );
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo borrar el registro",
+        "danger",
+      );
+    } finally {
+      setClearingLog(false);
+    }
+  };
 
   // Las voces de Windows se consultan solo al abrir la pestaña de voz:
   // lanzar PowerShell en cada visita a Ajustes no aporta nada.
@@ -1467,7 +1536,11 @@ export function SettingsView({
                   <ul className="plain-list">
                     <li>Las acciones sensibles piden confirmación con la ruta o el contenido visibles.</li>
                     <li>Puedes revocar un permiso en cualquier momento; surte efecto de inmediato.</li>
-                    <li>El inicio de aplicaciones todavía no está implementado: el permiso existe, la acción no.</li>
+                    <li>El inicio de aplicaciones solo acepta accesos directos del menú Inicio.</li>
+                    <li>
+                      Las rutas abiertas y las aplicaciones iniciadas quedan en el registro
+                      local (Ajustes → Datos), que puedes borrar cuando quieras.
+                    </li>
                   </ul>
                 </Section>
               </div>
@@ -1504,6 +1577,56 @@ export function SettingsView({
                       </div>
                     </div>
                   </div>
+                </Section>
+
+                <Section
+                  title="Registro de acciones"
+                  description="Qué hizo Drako sobre Windows: rutas abiertas y aplicaciones iniciadas. Se guardan las últimas 500."
+                  action={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      icon="trash"
+                      disabled={actionLog.length === 0 || clearingLog}
+                      loading={clearingLog}
+                      onClick={() => void clearActionLog()}
+                    >
+                      Borrar registro
+                    </Button>
+                  }
+                >
+                  {actionLog.length === 0 ? (
+                    <p className="audit-empty">
+                      Todavía no hay acciones registradas. Se anotarán aquí cuando abras una
+                      ruta o inicies una aplicación.
+                    </p>
+                  ) : (
+                    <ul className="audit-list">
+                      {actionLog.map((entry) => {
+                        const kind = ACTION_KIND[entry.kind];
+                        const result = ACTION_RESULT[entry.result];
+                        return (
+                          <li className="audit-row" key={entry.id}>
+                            <span className="audit-icon">
+                              <Icon name={kind.icon} size={14} />
+                            </span>
+                            <div className="audit-copy">
+                              <span className="audit-target" title={entry.target}>
+                                {entry.target}
+                              </span>
+                              <span className="audit-meta">
+                                {kind.label} · {relativeTime(entry.createdAt)}
+                              </span>
+                              {entry.detail ? (
+                                <span className="audit-detail">{entry.detail}</span>
+                              ) : null}
+                            </div>
+                            <Badge tone={result.tone}>{result.label}</Badge>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </Section>
 
                 <Section title="Acerca de" description="Versión instalada.">
