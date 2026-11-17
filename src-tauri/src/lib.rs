@@ -181,6 +181,8 @@ pub fn run() {
             commands::island::island_show,
             commands::island::island_hide,
             commands::island::island_set_mode,
+            commands::island::island_drag_by,
+            commands::island::island_drag_end,
             commands::island::island_next_notice,
             commands::island::island_restore_main,
             commands::island::island_open_view,

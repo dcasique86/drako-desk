@@ -353,6 +353,16 @@ export const islandApi = {
     if (!isDesktop) return;
     await call<void>("island_set_mode", { mode });
   },
+  /** Arrastre: desplaza la isla un delta en píxeles lógicos. */
+  async dragBy(dx: number, dy: number): Promise<void> {
+    if (!isDesktop) return;
+    await call<void>("island_drag_by", { dx, dy });
+  },
+  /** Fin del arrastre: ajusta a la pantalla y guarda la posición. */
+  async dragEnd(): Promise<void> {
+    if (!isDesktop) return;
+    await call<void>("island_drag_end");
+  },
   /** Siguiente aviso pendiente (bienvenida, tareas, hábitos). */
   async nextNotice(): Promise<IslandNotice | null> {
     if (!isDesktop) return null;

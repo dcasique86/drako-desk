@@ -131,6 +131,7 @@ export function SettingsView({
   const [cleaningMemories, setCleaningMemories] = useState(false);
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
   const [actionLog, setActionLog] = useState<ActionLogEntry[]>([]);
+  const [actionLogError, setActionLogError] = useState(false);
   const [clearingLog, setClearingLog] = useState(false);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
@@ -156,13 +157,17 @@ export function SettingsView({
     let alive = true;
     (async () => {
       try {
+        let logFailed = false;
         const [all, aiConfig, perms, memoryList, systemInfo, log] = await Promise.all([
           settingsApi.all(),
           settingsApi.aiConfig(),
           permissionsApi.list(),
           memoryApi.list(),
           pcApi.systemInfo().catch(() => null),
-          auditApi.list().catch(() => []),
+          auditApi.list().catch(() => {
+            logFailed = true;
+            return [] as ActionLogEntry[];
+          }),
         ]);
         if (!alive) return;
         setSettings(all);
@@ -174,6 +179,7 @@ export function SettingsView({
         setMemories(memoryList);
         setInfo(systemInfo);
         setActionLog(log);
+        setActionLogError(logFailed);
 
         if (isDesktop) {
           try {
@@ -204,9 +210,14 @@ export function SettingsView({
     auditApi
       .list()
       .then((log) => {
-        if (alive) setActionLog(log);
+        if (alive) {
+          setActionLog(log);
+          setActionLogError(false);
+        }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (alive) setActionLogError(true);
+      });
     return () => {
       alive = false;
     };
@@ -1595,7 +1606,12 @@ export function SettingsView({
                     </Button>
                   }
                 >
-                  {actionLog.length === 0 ? (
+                  {actionLogError ? (
+                    <p className="audit-empty">
+                      No se pudo leer el registro local. Vuelve a abrir esta pestaña; si sigue
+                      igual, revisa que la app tenga acceso a su carpeta de datos.
+                    </p>
+                  ) : actionLog.length === 0 ? (
                     <p className="audit-empty">
                       Todavía no hay acciones registradas. Se anotarán aquí cuando abras una
                       ruta o inicies una aplicación.

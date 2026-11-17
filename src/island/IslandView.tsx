@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { DrakoFace, DRAKO_MOODS, drakoMood, type DrakoMood } from "@/components/DrakoFace";
 import { Icon } from "@/components/Icon";
 import { islandApi, tasksApi } from "@/lib/bridge";
@@ -10,6 +10,8 @@ const WELCOME_MS = 8000;
 const NOTICE_MS = 10000;
 /** Respiro entre un aviso y el siguiente de la cola. */
 const CHAIN_DELAY_MS = 1200;
+/** Píxeles que hay que mover el puntero para que cuente como arrastre. */
+const DRAG_THRESHOLD = 4;
 
 const KICKER: Record<string, string> = {
   welcome: "Bienvenida",
@@ -47,6 +49,19 @@ export function IslandView() {
   const noticeRef = useRef<IslandNotice | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
   const presentRef = useRef<((next: IslandNotice) => void) | null>(null);
+
+  // Arrastre de la burbuja. Los deltas se acumulan y se envían en serie:
+  // así dos eventos no compiten por la misma posición de la ventana.
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const dragPending = useRef({ x: 0, y: 0 });
+  const dragFrame = useRef<number | undefined>(undefined);
+  const dragChain = useRef<Promise<void>>(Promise.resolve());
+  const suppressClick = useRef(false);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== undefined) {
@@ -191,11 +206,107 @@ export function IslandView() {
   }, [present, clearTimer]);
 
   const activate = (event: MouseEvent<HTMLElement>) => {
+    // Tras un arrastre, el clic de soltar no debe abrir la ventana.
+    if (suppressClick.current) return;
     if (event.shiftKey) {
       void islandApi.exit();
       return;
     }
     void islandApi.restoreMain();
+  };
+
+  const sendDrag = useCallback((dx: number, dy: number) => {
+    dragChain.current = dragChain.current.then(async () => {
+      try {
+        await islandApi.dragBy(dx, dy);
+      } catch {
+        // Sin ventana nativa no hay nada que mover.
+      }
+    });
+  }, []);
+
+  // Envía como máximo un movimiento por fotograma y conserva la fracción
+  // sobrante para que el arrastre no pierda píxeles.
+  const flushDrag = useCallback(() => {
+    dragFrame.current = undefined;
+    const dx = Math.trunc(dragPending.current.x);
+    const dy = Math.trunc(dragPending.current.y);
+    if (dx === 0 && dy === 0) return;
+    dragPending.current.x -= dx;
+    dragPending.current.y -= dy;
+    sendDrag(dx, dy);
+    if (Math.trunc(dragPending.current.x) !== 0 || Math.trunc(dragPending.current.y) !== 0) {
+      dragFrame.current = window.requestAnimationFrame(flushDrag);
+    }
+  }, [sendDrag]);
+
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (noticeRef.current || event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("button")) return;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.screenX,
+      startY: event.screenY,
+      moved: false,
+    };
+    dragPending.current = { x: 0, y: 0 };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    if (!drag.moved) {
+      const dx = event.screenX - drag.startX;
+      const dy = event.screenY - drag.startY;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      drag.moved = true;
+      suppressClick.current = true;
+      // Recupera el tramo recorrido antes de superar el umbral.
+      dragPending.current = { x: dx, y: dy };
+    } else {
+      dragPending.current.x += event.movementX;
+      dragPending.current.y += event.movementY;
+    }
+
+    if (dragFrame.current === undefined) {
+      dragFrame.current = window.requestAnimationFrame(flushDrag);
+    }
+  };
+
+  const finishDrag = (event: PointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (!drag.moved) return;
+
+    if (dragFrame.current !== undefined) {
+      window.cancelAnimationFrame(dragFrame.current);
+      dragFrame.current = undefined;
+    }
+
+    // Último tramo pendiente y, después, ajuste a pantalla + guardado.
+    const dx = Math.trunc(dragPending.current.x);
+    const dy = Math.trunc(dragPending.current.y);
+    dragPending.current = { x: 0, y: 0 };
+    if (dx !== 0 || dy !== 0) sendDrag(dx, dy);
+    dragChain.current = dragChain.current.then(async () => {
+      try {
+        await islandApi.dragEnd();
+      } catch {
+        // La posición se volverá a guardar en el próximo arrastre.
+      }
+    });
+
+    // Si el navegador no emite `click` tras el arrastre, esta marca se
+    // limpia igualmente para no bloquear el siguiente clic.
+    window.setTimeout(() => {
+      suppressClick.current = false;
+    }, 0);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -229,12 +340,21 @@ export function IslandView() {
       aria-label={
         notice
           ? `${notice.title}. ${notice.body}`
-          : "Drako Island. Abrir Drako Desk."
+          : "Drako. Abrir Drako Desk. Arrastra para mover."
       }
       tabIndex={0}
-      title={notice ? undefined : "Abrir Drako Desk · Mayús+clic para salir de Drako"}
+      title={
+        notice
+          ? undefined
+          : "Abrir Drako Desk · Arrastra para mover · Mayús+clic para salir"
+      }
       onClick={notice ? undefined : activate}
       onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onLostPointerCapture={finishDrag}
     >
       {notice ? (
         <>
@@ -318,19 +438,9 @@ export function IslandView() {
           </button>
         </>
       ) : (
-        <>
-          <span className="island-face">
-            <DrakoFace mood={mood} size={58} />
-          </span>
-
-          <span className="island-copy">
-            <span className="island-name">Drako</span>
-            <span className="island-status">
-              <span className="island-dot" aria-hidden="true" />
-              Listo
-            </span>
-          </span>
-        </>
+        <span className="island-face">
+          <DrakoFace mood={mood} size={62} alt="" />
+        </span>
       )}
     </main>
   );

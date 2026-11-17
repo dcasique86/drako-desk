@@ -45,7 +45,7 @@ src/                      Frontend React (una sola fuente de verdad por vista)
 ├─ app/                   Shell, navegación y enrutado por estado
 ├─ components/            Iconos, primitivas de UI, overlays (toast/confirm/modal)
 ├─ features/              chat · tasks · habits · focus · activity · mail · pc · settings
-├─ island/                Drako Island: píldora compacta + tarjetas de aviso
+├─ island/                Drako Island: burbuja compacta + tarjetas de aviso
 ├─ lib/
 │  ├─ bridge.ts           Único punto de entrada al backend (invoke tipado)
 │  ├─ types.ts            Contratos espejo de los structs de Rust
@@ -96,7 +96,7 @@ src-tauri/
 | Extracción de memoria desde el chat con revisión y límites | ⚠️ Implementado; requiere proveedor de IA con clave |
 | Permisos granulares con confirmación | ✅ |
 | Mi PC: información del sistema y explorador de carpetas permitidas | ✅ |
-| Drako Island: píldora, avisos, resumen diario real y navegación a vistas | ✅ |
+| Drako Island: burbuja con la cara, avisos, resumen diario real, arrastre y navegación a vistas | ✅ |
 | Inicio automático con Windows (`tauri-plugin-autostart`) | ✅ (solo build nativa; al arrancar muestra solo la isla) |
 | Chat con IA en la nube (OpenAI-compatible) | ✅ Probado con clave real |
 | Clave de API en Credential Manager | ✅ Probado en build nativa |
@@ -206,6 +206,20 @@ src-tauri/
 - **Se borra cuando quieras.** Ajustes → Datos → «Borrar registro», con
   confirmación. Las próximas acciones se siguen anotando.
 
+## Drako Island
+
+- **Solo la cara.** La burbuja compacta (76 × 76) muestra únicamente la imagen de
+  Drako: sin nombre ni etiqueta de estado. El clic abre Drako Desk y Mayús+clic
+  sale de la aplicación.
+- **Se mueve a cualquier parte.** Arrastra la burbuja con el ratón para colocarla
+  donde quieras del escritorio, incluidos otros monitores. Un arrastre no cuenta
+  como clic.
+- **La posición se recuerda.** Al soltar se guarda en la base local y se restaura
+  al arrancar. Si el monitor desaparece o la posición queda fuera de pantalla, la
+  burbuja reaparece dentro del área visible más cercana.
+- **Los avisos no la mueven.** Las tarjetas de aviso se abren alrededor de la
+  burbuja y, al cerrarse, esta vuelve exactamente al sitio donde la dejaste.
+
 ## Mascota viva
 
 - **Un solo motor, todas las caras.** La barra lateral, la barra de título, el chat y
@@ -221,7 +235,7 @@ src-tauri/
   concentrado. El texto de la respuesta nunca cambia.
 - **Movimiento respetuoso.** Solo `transform` y `opacity`; con
   `prefers-reduced-motion` se apaga todo menos la opacidad. La respiración en la
-  isla se queda dentro del recorte de 180×64.
+  isla se queda dentro del recorte circular de 76×76.
 - **Laboratorio.** `/drako-faces.html` permite probar los nueve estados, cambiar la
   velocidad y simular movimiento reducido sin tocar código.
 
@@ -249,17 +263,22 @@ de búsqueda `search_fts` (tabla virtual FTS5, reconstruible desde las demás).
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 80 pruebas (validación de fechas y memoria, parseo de planes
+- `cargo test --lib`: 82 pruebas (validación de fechas y memoria, parseo de planes
   y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
-  resumen diario de la isla, rutas, esquema, permisos, WAV y remuestreo de voz,
-  presupuesto de dictado, listado de modelos, accesos directos, expresiones,
-  recordatorios, búsqueda FTS5 y registro de acciones).
+  resumen diario de la isla, geometría y ajuste a pantalla de la isla, rutas,
+  esquema, permisos, WAV y remuestreo de voz, presupuesto de dictado, listado de
+  modelos, accesos directos, expresiones, recordatorios, búsqueda FTS5 y registro
+  de acciones).
 - `cargo clippy --all-targets` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
-- Drako Island: píldora 180×64 y tarjeta 560×170 recortadas de verdad en Windows
-  (región Win32), siempre encima, sin foco, avisos una vez al día, resumen diario
-  con métricas reales y bienvenida una vez por sesión de Windows. El resumen de
+- Drako Island: burbuja 76×76 (solo la cara) y tarjeta 560×170 recortadas de verdad
+  en Windows (región Win32), siempre encima, sin foco, arrastrable a cualquier
+  posición con la posición persistida, avisos una vez al día, resumen diario con
+  métricas reales y bienvenida una vez por sesión de Windows.
+- Isla nativa: la burbuja 76×76 no muestra texto; el arrastre la llevó de (922, 12)
+  a (262, 262), la posición quedó guardada y se restauró tras reiniciar la app.
+  Un clic sigue abriendo Drako Desk y soltar un arrastre no dispara ese clic. El resumen de
   Fase 3 se comprobó nativo a 560×170 (texto y una métrica real, sin recorte) y su
   acción «Ver actividad» abre la ventana principal en esa vista.
 - Inicio con Windows: alta y baja verificadas en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.

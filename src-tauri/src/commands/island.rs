@@ -29,8 +29,12 @@ fn show_main(app: &AppHandle) -> Result<(), AppError> {
     }
 
     let _ = main.unminimize();
-    main.set_focus()
-        .map_err(|err| AppError::new("MAIN_FOCUS", format!("No se pudo enfocar Drako Desk: {err}")))
+    main.set_focus().map_err(|err| {
+        AppError::new(
+            "MAIN_FOCUS",
+            format!("No se pudo enfocar Drako Desk: {err}"),
+        )
+    })
 }
 
 /// Muestra la isla sin cambiar su geometría ni darle el foco.
@@ -58,11 +62,44 @@ pub fn island_hide(app: AppHandle) -> Result<(), AppError> {
 /// vuelve a recortar la ventana.
 #[tauri::command]
 pub fn island_set_mode(app: AppHandle, mode: String) -> Result<(), AppError> {
-    let parsed = island::Mode::parse(&mode)
-        .ok_or_else(|| AppError::invalid("Modo de isla no válido."))?;
+    let parsed =
+        island::Mode::parse(&mode).ok_or_else(|| AppError::invalid("Modo de isla no válido."))?;
     let window = island_window(&app)?;
-    island::place(&app, &window, parsed)
-        .map_err(|err| AppError::new("ISLAND_GEOMETRY", format!("No se pudo ajustar la isla: {err}")))
+    island::place(&app, &window, parsed).map_err(|err| {
+        AppError::new(
+            "ISLAND_GEOMETRY",
+            format!("No se pudo ajustar la isla: {err}"),
+        )
+    })
+}
+
+/// Arrastre de la burbuja: el frontend envía deltas en píxeles lógicos y
+/// Rust los convierte a físicos con el factor de escala de la ventana.
+#[tauri::command]
+pub fn island_drag_by(app: AppHandle, dx: f64, dy: f64) -> Result<(), AppError> {
+    if !dx.is_finite() || !dy.is_finite() {
+        return Err(AppError::invalid("Desplazamiento de isla no válido."));
+    }
+    // Un delta absurdo solo puede venir de un error de cálculo: se acota para
+    // que la ventana no salte a coordenadas imposibles.
+    let dx = dx.clamp(-2000.0, 2000.0);
+    let dy = dy.clamp(-2000.0, 2000.0);
+    let window = island_window(&app)?;
+    island::drag_by(&window, dx, dy)
+        .map_err(|err| AppError::new("ISLAND_MOVE", format!("No se pudo mover la isla: {err}")))
+}
+
+/// Fin del arrastre: deja la burbuja dentro de una pantalla visible y guarda
+/// la posición para el próximo arranque.
+#[tauri::command]
+pub fn island_drag_end(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    let window = island_window(&app)?;
+    let (x, y) = island::end_drag(&app, &window)
+        .map_err(|err| AppError::new("ISLAND_MOVE", format!("No se pudo mover la isla: {err}")))?;
+    let conn = state.conn()?;
+    db::set_setting(&conn, "island.position.x", &x.to_string())?;
+    db::set_setting(&conn, "island.position.y", &y.to_string())?;
+    Ok(())
 }
 
 /// Devuelve el resumen diario si toca mostrarlo y lo marca como entregado.
@@ -173,7 +210,11 @@ fn welcome_notice() -> IslandNotice {
             "¿Seguimos con lo que tenías pendiente?",
             "neutral",
         ),
-        _ => ("Buenas noches", "Ya es tarde. Dejemos algo listo para mañana.", "sleepy"),
+        _ => (
+            "Buenas noches",
+            "Ya es tarde. Dejemos algo listo para mañana.",
+            "sleepy",
+        ),
     };
 
     IslandNotice {
@@ -256,8 +297,7 @@ fn daily_digest(conn: &Connection, today: NaiveDate) -> Result<DailyDigest, AppE
     let mut focus_seconds = 0i64;
     let mut focus_sessions = 0i64;
     {
-        let mut stmt =
-            conn.prepare("SELECT started_at, duration_seconds FROM focus_sessions")?;
+        let mut stmt = conn.prepare("SELECT started_at, duration_seconds FROM focus_sessions")?;
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })?;
@@ -675,8 +715,14 @@ mod tests {
         assert_eq!(digest.tasks.pending, 1);
         assert_eq!(digest.tasks.due_today, 1);
         assert_eq!(digest.tasks.completed_today, 1);
-        assert!(digest.metrics.iter().any(|metric| metric.key == "tasks.pending"));
-        assert!(digest.metrics.iter().any(|metric| metric.key == "tasks.completed"));
+        assert!(digest
+            .metrics
+            .iter()
+            .any(|metric| metric.key == "tasks.pending"));
+        assert!(digest
+            .metrics
+            .iter()
+            .any(|metric| metric.key == "tasks.completed"));
     }
 
     #[test]
