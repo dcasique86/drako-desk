@@ -106,7 +106,7 @@ src-tauri/
 | Iniciar aplicaciones (`pc.launch_apps`) | ✅ Solo accesos directos del menú Inicio, con confirmación |
 | Recordatorios: tareas con hora avisan en la isla | ✅ Completar o posponer desde el aviso |
 | Búsqueda global `Ctrl+K`: tareas, hábitos, recuerdos y mensajes | ✅ Índice FTS5 local, resultados agrupados |
-| Auditoría de acciones sobre Windows | ✅ Registro local de rutas abiertas y apps iniciadas |
+| Auditoría de acciones sobre Windows | ✅ Registro local de carpetas exploradas, rutas abiertas y apps iniciadas |
 
 ## Memoria y acciones de IA (Fase 3)
 
@@ -193,14 +193,15 @@ src-tauri/
 
 ## Registro de acciones
 
-- **Qué queda anotado.** Cada vez que Drako abre una ruta o inicia una aplicación
-  desde Mi PC, se guarda la ruta, la hora y el resultado. Es un historial local,
-  sin telemetría.
+- **Qué queda anotado.** Cada vez que Drako explora una carpeta, abre una ruta o
+  inicia una aplicación desde Mi PC, se guarda la ruta, la hora y el resultado. Es
+  un historial local, sin telemetría.
 - **También lo que no salió.** Si faltaba un permiso o la ruta estaba fuera de las
   carpetas permitidas, la entrada queda como «Denegado» o «Error» con el motivo a
   la vista. Sirve para entender por qué una acción no ocurrió.
-- **Qué no se registra.** El contenido de los archivos, las carpetas que solo se
-  exploran y cualquier lectura que no sea una acción confirmada.
+- **Qué no se registra.** El contenido de los archivos ni las lecturas internas que
+  no sean una acción confirmada. La carga inicial de Mi PC no cuenta como visita:
+  solo las carpetas que abres explícitamente.
 - **Acotado por diseño.** Se conservan las últimas 500 acciones; Ajustes muestra
   las 100 más recientes. No crece sin límite ni se sincroniza con nada.
 - **Se borra cuando quieras.** Ajustes → Datos → «Borrar registro», con
@@ -325,6 +326,11 @@ Comprobado en este equipo (Windows 11, build 26300):
   hora relativa, resultado y motivo; «Borrar registro» pide confirmación, deja la
   lista vacía y avisa con un toast; el botón se desactiva cuando no hay entradas.
   Sin errores de consola y con el mock restaurado al terminar.
+- Carpetas exploradas en la app nativa: abrir «Documentos» desde Mi PC escribió una
+  entrada `list_dir` con resultado «Hecho» en `action_log` (ruta
+  `C:\Users\Denis Casique\Documents`) y la fila «Explorar carpeta» apareció en
+  Ajustes → Datos. La carga inicial de Mi PC no dejó entrada: solo cuenta lo que se
+  abre explícitamente.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 

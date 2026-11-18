@@ -70,10 +70,11 @@ const TTS_VOICE_KEY = "voice.tts.voice";
 
 const ACTION_KIND: Record<
   ActionLogEntry["kind"],
-  { label: string; icon: "external" | "pc" }
+  { label: string; icon: "external" | "pc" | "folder" }
 > = {
   open_path: { label: "Abrir ruta", icon: "external" },
   launch_app: { label: "Iniciar aplicación", icon: "pc" },
+  list_dir: { label: "Explorar carpeta", icon: "folder" },
 };
 
 const ACTION_RESULT: Record<
@@ -1549,8 +1550,9 @@ export function SettingsView({
                     <li>Puedes revocar un permiso en cualquier momento; surte efecto de inmediato.</li>
                     <li>El inicio de aplicaciones solo acepta accesos directos del menú Inicio.</li>
                     <li>
-                      Las rutas abiertas y las aplicaciones iniciadas quedan en el registro
-                      local (Ajustes → Datos), que puedes borrar cuando quieras.
+                      Las carpetas exploradas, las rutas abiertas y las aplicaciones iniciadas
+                      quedan en el registro local (Ajustes → Datos), que puedes borrar cuando
+                      quieras.
                     </li>
                   </ul>
                 </Section>
@@ -1592,7 +1594,7 @@ export function SettingsView({
 
                 <Section
                   title="Registro de acciones"
-                  description="Qué hizo Drako sobre Windows: rutas abiertas y aplicaciones iniciadas. Se guardan las últimas 500."
+                  description="Qué hizo Drako sobre Windows: carpetas exploradas, rutas abiertas y aplicaciones iniciadas. Se guardan las últimas 500."
                   action={
                     <Button
                       variant="ghost"
@@ -1613,8 +1615,8 @@ export function SettingsView({
                     </p>
                   ) : actionLog.length === 0 ? (
                     <p className="audit-empty">
-                      Todavía no hay acciones registradas. Se anotarán aquí cuando abras una
-                      ruta o inicies una aplicación.
+                      Todavía no hay acciones registradas. Se anotarán aquí cuando explores una
+                      carpeta, abras una ruta o inicies una aplicación.
                     </p>
                   ) : (
                     <ul className="audit-list">

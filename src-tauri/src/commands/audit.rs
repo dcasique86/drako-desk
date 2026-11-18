@@ -13,7 +13,7 @@ pub const MAX_LOG_ENTRIES: i64 = 500;
 #[serde(rename_all = "camelCase")]
 pub struct ActionEntry {
     pub id: String,
-    /// `open_path` o `launch_app`.
+    /// `open_path`, `launch_app` o `list_dir`.
     pub kind: String,
     pub target: String,
     pub detail: Option<String>,

@@ -465,7 +465,7 @@ export interface SearchResults {
 /* Registro de acciones sobre Windows                                 */
 /* ------------------------------------------------------------------ */
 
-export type ActionKind = "open_path" | "launch_app";
+export type ActionKind = "open_path" | "launch_app" | "list_dir";
 export type ActionResult = "ok" | "denied" | "error";
 
 export interface ActionLogEntry {

@@ -247,29 +247,66 @@ pub fn pc_roots() -> Result<Vec<DirectoryRoot>, AppError> {
     Ok(allowed_roots())
 }
 
+/// Deja constancia de una carpeta explorada. Igual que el resto del registro,
+/// nunca bloquea la acción principal: si SQLite falla, se ignora.
+fn log_list(state: &State<'_, AppState>, path: &Path, detail: Option<&str>, result: &str) {
+    if let Ok(conn) = state.conn() {
+        let _ = audit::record(&conn, "list_dir", &display_path(path), detail, result);
+    }
+}
+
 #[tauri::command]
 pub fn pc_list_dir(
     state: State<'_, AppState>,
     path: Option<String>,
 ) -> Result<DirListing, AppError> {
-    {
+    // La vista inicial (sin ruta) no se registra: es una carga automática.
+    // Solo las carpetas que el usuario abre explícitamente dejan rastro.
+    let explicit = path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+
+    if let Err(err) = {
         let conn = state.conn()?;
-        db::require_permission(&conn, "pc.read_files")?;
+        db::require_permission(&conn, "pc.read_files")
+    } {
+        if let Some(value) = explicit.as_deref() {
+            log_list(&state, Path::new(value), Some(&err.message), "denied");
+        }
+        return Err(err);
     }
 
     let roots = allowed_roots();
-    let requested = match path {
-        Some(value) if !value.trim().is_empty() => PathBuf::from(value),
-        _ => roots
+    let requested = match explicit.as_deref() {
+        Some(value) => PathBuf::from(value),
+        None => roots
             .first()
             .map(|root| PathBuf::from(&root.path))
             .ok_or_else(|| AppError::new("NO_ROOTS", "No se encontraron carpetas personales."))?,
     };
 
-    let target = ensure_allowed(&requested, &state.data_dir)?;
+    let target = match ensure_allowed(&requested, &state.data_dir) {
+        Ok(target) => target,
+        Err(err) => {
+            if let Some(value) = explicit.as_deref() {
+                log_list(&state, Path::new(value), Some(&err.message), "error");
+            }
+            return Err(err);
+        }
+    };
 
-    let read_dir = std::fs::read_dir(&target)
-        .map_err(|err| AppError::new("READ_DIR", format!("No se pudo leer la carpeta: {err}")))?;
+    let read_dir = match std::fs::read_dir(&target) {
+        Ok(read_dir) => read_dir,
+        Err(err) => {
+            let message = format!("No se pudo leer la carpeta: {err}");
+            if explicit.is_some() {
+                log_list(&state, &target, Some(&message), "error");
+            }
+            return Err(AppError::new("READ_DIR", message));
+        }
+    };
 
     let mut entries: Vec<DirEntry> = Vec::new();
 
@@ -319,6 +356,10 @@ pub fn pc_list_dir(
             None
         }
     });
+
+    if explicit.is_some() {
+        log_list(&state, &target, None, "ok");
+    }
 
     Ok(DirListing {
         path: display_path(&target),
