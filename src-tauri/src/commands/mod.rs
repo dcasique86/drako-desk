@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod activity;
 pub mod audit;
+pub mod backup;
 pub mod chat;
 pub mod drako;
 pub mod focus;

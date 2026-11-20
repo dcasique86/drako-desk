@@ -15,6 +15,7 @@ import {
 import {
   AppError,
   auditApi,
+  backupApi,
   getAutostart,
   isDesktop,
   memoryApi,
@@ -31,6 +32,7 @@ import type {
   AiConfig,
   AiConnectionTest,
   AiModelInfo,
+  BackupEntry,
   Memory,
   MemoryKind,
   PermissionKey,
@@ -86,6 +88,13 @@ const ACTION_RESULT: Record<
   error: { label: "Error", tone: "danger" },
 };
 
+/** Tamaño legible para las copias: KB hasta 1 MB y MB a partir de ahí. */
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
 const MEMORY_KINDS: { value: MemoryKind; label: string; hint: string }[] = [
   { value: "preference", label: "Preferencia", hint: "Gustos y forma de trabajar" },
   { value: "fact", label: "Dato", hint: "Información permanente" },
@@ -134,6 +143,10 @@ export function SettingsView({
   const [actionLog, setActionLog] = useState<ActionLogEntry[]>([]);
   const [actionLogError, setActionLogError] = useState(false);
   const [clearingLog, setClearingLog] = useState(false);
+  const [backups, setBackups] = useState<BackupEntry[]>([]);
+  const [backupsError, setBackupsError] = useState(false);
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
@@ -203,8 +216,8 @@ export function SettingsView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // El registro se refresca al abrir la pestaña de Datos: así refleja las
-  // acciones hechas desde que se abrió Ajustes.
+  // El registro y las copias se refrescan al abrir la pestaña de Datos: así
+  // reflejan lo hecho desde que se abrió Ajustes.
   useEffect(() => {
     if (tab !== "data") return;
     let alive = true;
@@ -218,6 +231,17 @@ export function SettingsView({
       })
       .catch(() => {
         if (alive) setActionLogError(true);
+      });
+    backupApi
+      .list()
+      .then((list) => {
+        if (alive) {
+          setBackups(list);
+          setBackupsError(false);
+        }
+      })
+      .catch(() => {
+        if (alive) setBackupsError(true);
       });
     return () => {
       alive = false;
@@ -251,6 +275,58 @@ export function SettingsView({
       );
     } finally {
       setClearingLog(false);
+    }
+  };
+
+  const createBackup = async () => {
+    setCreatingBackup(true);
+    try {
+      const entry = await backupApi.create();
+      setBackups(await backupApi.list());
+      setBackupsError(false);
+      toast.push(`Copia creada (${formatBytes(entry.sizeBytes)})`, "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo crear la copia",
+        "danger",
+      );
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
+  const deleteBackup = async (entry: BackupEntry) => {
+    const ok = await confirm({
+      title: "Borrar copia de seguridad",
+      description: `Se borrará ${entry.fileName}. Las demás copias no se tocan y la base de datos actual sigue igual.`,
+      confirmLabel: "Borrar copia",
+      tone: "danger",
+    });
+    if (!ok) return;
+
+    setDeletingBackup(entry.path);
+    try {
+      await backupApi.remove(entry.path);
+      setBackups(await backupApi.list());
+      toast.push("Copia borrada", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo borrar la copia",
+        "danger",
+      );
+    } finally {
+      setDeletingBackup(null);
+    }
+  };
+
+  const openBackups = async () => {
+    try {
+      await backupApi.reveal();
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo abrir la carpeta de copias",
+        "danger",
+      );
     }
   };
 
@@ -1590,6 +1666,69 @@ export function SettingsView({
                       </div>
                     </div>
                   </div>
+                </Section>
+
+                <Section
+                  title="Copia de seguridad"
+                  description="Una copia consistente de la base de datos, guardada en tu equipo. Se conservan las últimas 10."
+                  action={
+                    <>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon="external"
+                        onClick={() => void openBackups()}
+                      >
+                        Abrir carpeta
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon="save"
+                        loading={creatingBackup}
+                        onClick={() => void createBackup()}
+                      >
+                        Crear copia
+                      </Button>
+                    </>
+                  }
+                >
+                  {backupsError ? (
+                    <p className="audit-empty">
+                      No se pudo leer la carpeta de copias. Vuelve a abrir esta pestaña; si sigue
+                      igual, revisa que la app tenga acceso a su carpeta de datos.
+                    </p>
+                  ) : backups.length === 0 ? (
+                    <p className="audit-empty">
+                      Todavía no hay copias. La primera se crea al pulsar «Crear copia» y no toca
+                      la base de datos actual.
+                    </p>
+                  ) : (
+                    <ul className="audit-list">
+                      {backups.map((entry) => (
+                        <li className="audit-row" key={entry.path}>
+                          <span className="audit-icon">
+                            <Icon name="save" size={14} />
+                          </span>
+                          <div className="audit-copy">
+                            <span className="audit-target" title={entry.path}>
+                              {entry.fileName}
+                            </span>
+                            <span className="audit-meta">
+                              {formatBytes(entry.sizeBytes)} · {relativeTime(entry.createdAt)}
+                            </span>
+                          </div>
+                          <IconButton
+                            icon="trash"
+                            label={`Borrar ${entry.fileName}`}
+                            size={14}
+                            disabled={deletingBackup === entry.path}
+                            onClick={() => void deleteBackup(entry)}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </Section>
 
                 <Section

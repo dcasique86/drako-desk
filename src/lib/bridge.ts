@@ -16,6 +16,7 @@ import type {
   AiConfig,
   AiConnectionTest,
   AppliedAction,
+  BackupEntry,
   ChatMessage,
   ChatSendResult,
   Conversation,
@@ -421,6 +422,20 @@ export const auditApi = {
   list: () => call<ActionLogEntry[]>("audit_list"),
   /** Borra todo el registro y devuelve cuántas entradas había. */
   clear: () => call<number>("audit_clear"),
+};
+
+/* ------------------------------------------------------------------ */
+/* Copias de seguridad locales                                         */
+/* ------------------------------------------------------------------ */
+
+export const backupApi = {
+  /** Copias existentes, de la más reciente a la más antigua. */
+  list: () => call<BackupEntry[]>("db_backup_list"),
+  /** Crea una copia consistente y devuelve su ficha. */
+  create: () => call<BackupEntry>("db_backup_create"),
+  remove: (path: string) => call<void>("db_backup_delete", { path }),
+  /** Abre la carpeta de copias en el Explorador. */
+  reveal: () => call<void>("db_backup_reveal"),
 };
 
 /* ================================================================== */
@@ -1007,6 +1022,14 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       return as([] as ActionLogEntry[]);
     case "audit_clear":
       return as(0);
+    case "db_backup_list":
+      return as([] as BackupEntry[]);
+    case "db_backup_create":
+      throw new AppError("NOT_DESKTOP", "Las copias requieren la app de escritorio.");
+    case "db_backup_delete":
+      throw new AppError("NOT_DESKTOP", "Las copias requieren la app de escritorio.");
+    case "db_backup_reveal":
+      throw new AppError("NOT_DESKTOP", "Abrir la carpeta de copias requiere la app de escritorio.");
     case "drako_mood":
       return as(undefined);
     case "search_all": {

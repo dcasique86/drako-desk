@@ -107,6 +107,8 @@ src-tauri/
 | Recordatorios: tareas con hora avisan en la isla | ✅ Completar o posponer desde el aviso |
 | Búsqueda global `Ctrl+K`: tareas, hábitos, recuerdos y mensajes | ✅ Índice FTS5 local, resultados agrupados |
 | Auditoría de acciones sobre Windows | ✅ Registro local de carpetas exploradas, rutas abiertas y apps iniciadas |
+| Copias de seguridad locales | ✅ Crear, listar y borrar; 10 más recientes, con `integrity_check` |
+| Instancia única | ✅ Abrirla de nuevo trae al frente la ventana existente |
 
 ## Memoria y acciones de IA (Fase 3)
 
@@ -259,6 +261,23 @@ Tablas: `settings`, `tasks`, `habits`, `habit_logs`, `focus_sessions`,
 `conversations`, `messages`, `memories`, `permissions`, `action_log` y el índice
 de búsqueda `search_fts` (tabla virtual FTS5, reconstruible desde las demás).
 
+### Copias de seguridad
+
+- **Dónde.** `%APPDATA%\com.drako.desk\backups\drako-AAAAMMDD-HHMMSS.db`.
+- **Cómo.** `VACUUM INTO` sobre la conexión abierta: la copia es consistente
+  aunque la base esté en WAL. Después se abre y se verifican
+  `PRAGMA integrity_check`, la versión del esquema y la tabla `settings`; si algo
+  falla, el archivo se borra y no queda una copia falsa.
+- **Cuántas.** Se conservan las 10 más recientes; las anteriores se eliminan al
+  crear una nueva. Ajustes → Datos permite crear, abrir la carpeta y borrar
+  copias con confirmación.
+- **Restaurar** todavía no está en la interfaz: se hace cerrando la app y
+  sustituyendo `drako.db` por la copia (junto con sus archivos `-wal` y `-shm`).
+  Está previsto un flujo guiado con copia previa.
+
+La app es de instancia única: abrirla de nuevo trae al frente la ventana que ya
+está viva en lugar de crear una segunda isla u otro proceso sobre la misma base.
+
 ## Verificación (0.1.0)
 
 Comprobado en este equipo (Windows 11, build 26300):
@@ -331,6 +350,15 @@ Comprobado en este equipo (Windows 11, build 26300):
   `C:\Users\Denis Casique\Documents`) y la fila «Explorar carpeta» apareció en
   Ajustes → Datos. La carga inicial de Mi PC no dejó entrada: solo cuenta lo que se
   abre explícitamente.
+- Instancia única: con la app abierta se lanzó otra vez `target\debug\drako-desk.exe`
+  y siguió habiendo un solo proceso; la ventana existente pasó al frente, sin una
+  segunda isla.
+- Copias de seguridad en la app nativa: Ajustes → Datos creó
+  `drako-20261120-133707.db` (152 KB). Abierta con SQLite conservó
+  `user_version = 5`, `integrity_check = ok` y los mismos recuentos que la base viva
+  (1 hábito, 1 recuerdo, 10 mensajes, 18 ajustes, 1 acción). El borrado pidió
+  confirmación con el nombre y dejó la carpeta vacía; una segunda copia quedó como
+  respaldo y «Abrir carpeta» mostró `backups` en el Explorador.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 

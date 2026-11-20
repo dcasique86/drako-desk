@@ -23,6 +23,15 @@ const AUTOSTART_ARG: &str = "--autostart";
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Debe ser el primer plugin: si ya hay una instancia viva, esta se
+        // cierra antes de tocar la base de datos o crear una segunda isla.
+        // En su lugar, la instancia existente trae su ventana al frente.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if island::is_exiting() {
+                return;
+            }
+            let _ = commands::island::island_restore_main(app.clone());
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
@@ -178,6 +187,10 @@ pub fn run() {
             commands::pc::pc_launch_app,
             commands::audit::audit_list,
             commands::audit::audit_clear,
+            commands::backup::db_backup_create,
+            commands::backup::db_backup_list,
+            commands::backup::db_backup_delete,
+            commands::backup::db_backup_reveal,
             commands::island::island_show,
             commands::island::island_hide,
             commands::island::island_set_mode,

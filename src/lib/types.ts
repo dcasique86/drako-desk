@@ -478,3 +478,14 @@ export interface ActionLogEntry {
   result: ActionResult;
   createdAt: string;
 }
+
+/* ------------------------------------------------------------------ */
+/* Copias de seguridad locales                                        */
+/* ------------------------------------------------------------------ */
+
+export interface BackupEntry {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: string;
+}
