@@ -5,7 +5,8 @@ interfaz React/TypeScript con CSS propio y almacenamiento local en SQLite.
 
 > **Estado:** versión inicial funcional (0.1.0). La interfaz, la navegación, las
 > tareas, los hábitos, el enfoque, la actividad, la memoria, los permisos,
-> **Drako Island** y los **recordatorios** funcionan sobre una base de datos local
+> **Drako Island**, los **recordatorios**, la **bandeja del sistema**, el **atajo
+> global** y las **copias de seguridad** funcionan sobre una base de datos local
 > real. La IA está implementada para el chat, las propuestas de tareas, la
 > extracción de memoria y el dictado, pero requiere una clave propia. La voz y la
 > lectura en voz alta ya funcionan; el correo real es lo único que sigue pendiente
@@ -62,6 +63,8 @@ src-tauri/
 │  ├─ extraction.rs       Prompts y parseo de acciones de tareas y recuerdos
 │  ├─ validation.rs       Validación compartida de fechas, horas y memoria
 │  ├─ island.rs           Segunda ventana: geometría, región Win32 y avisos
+│  ├─ tray.rs             Icono y menú de la bandeja del sistema
+│  ├─ shortcuts.rs        Atajo global `Ctrl+Shift+Space` y su estado
 │  ├─ models.rs           Structs serde (camelCase para el frontend)
 │  ├─ error.rs            AppError con código estable para la UI
 │  └─ state.rs            AppState (conexión, propuestas con TTL y límites de extracción)
@@ -109,6 +112,9 @@ src-tauri/
 | Auditoría de acciones sobre Windows | ✅ Registro local de carpetas exploradas, rutas abiertas y apps iniciadas |
 | Copias de seguridad locales | ✅ Crear, listar y borrar; 10 más recientes, con `integrity_check` |
 | Instancia única | ✅ Abrirla de nuevo trae al frente la ventana existente |
+| Bandeja del sistema y atajo global | ✅ Menú Abrir/Isla/Salir y `Ctrl+Shift+Space` para una tarea nueva |
+| Posponer tareas y deshacer borrado | ✅ Presets de hora local y ventana de 5 s para restaurar |
+| Recordar tamaño y posición de la ventana | ✅ `tauri-plugin-window-state`; la isla queda excluida |
 
 ## Memoria y acciones de IA (Fase 3)
 
@@ -223,6 +229,26 @@ src-tauri/
 - **Los avisos no la mueven.** Las tarjetas de aviso se abren alrededor de la
   burbuja y, al cerrarse, esta vuelve exactamente al sitio donde la dejaste.
 
+## Acceso diario
+
+- **Bandeja del sistema.** El icono de Drako vive junto al reloj: un clic izquierdo
+  abre la ventana principal y el menú ofrece **Abrir Drako**, **Mostrar u ocultar
+  isla** (o «Isla desactivada») y **Salir**. El elemento de la isla se reconstruye
+  cuando cambia el ajuste o su visibilidad.
+- **Atajo global.** `Ctrl+Shift+Space` trae Drako al frente y deja el cursor en el
+  campo de nueva tarea desde cualquier aplicación. Si otra app ya usa la
+  combinación, Drako sigue funcionando y Ajustes → Atajos lo avisa; el atajo se
+  registra una vez al arrancar.
+- **Posponer rápido.** Cada tarea pendiente ofrece «En una hora», «Esta noche»
+  (20:00), «Mañana» (09:00) y «Fin de semana» (sábado 10:00; si ya pasó, domingo).
+  Las fechas se calculan en Rust con la hora local y el recordatorio se rearma.
+- **Deshacer borrado.** Al eliminar una tarea, el aviso ofrece **Deshacer** durante
+  5 segundos. La fila se reinserta con el mismo id, sin duplicar ni tocar el índice
+  de búsqueda.
+- **Ventana recordada.** `tauri-plugin-window-state` restaura tamaño y posición de
+  la ventana principal. La isla queda excluida: sigue usando su propia posición y
+  geometría.
+
 ## Mascota viva
 
 - **Un solo motor, todas las caras.** La barra lateral, la barra de título, el chat y
@@ -283,12 +309,12 @@ está viva en lugar de crear una segunda isla u otro proceso sobre la misma base
 Comprobado en este equipo (Windows 11, build 26300):
 
 - `npm run typecheck` y `npm run build` sin errores.
-- `cargo test --lib`: 82 pruebas (validación de fechas y memoria, parseo de planes
+- `cargo test --lib`: 91 pruebas (validación de fechas y memoria, parseo de planes
   y candidatos, propuestas con TTL, límites de extracción, rachas, avisos y
   resumen diario de la isla, geometría y ajuste a pantalla de la isla, rutas,
   esquema, permisos, WAV y remuestreo de voz, presupuesto de dictado, listado de
-  modelos, accesos directos, expresiones, recordatorios, búsqueda FTS5 y registro
-  de acciones).
+  modelos, accesos directos, expresiones, recordatorios, búsqueda FTS5, registro
+  de acciones y las cuatro posposiciones rápidas).
 - `cargo clippy --all-targets` sin avisos.
 - App nativa (`npm run desktop`): ventana, SQLite en modo WAL, tareas que persisten,
   permisos con confirmación, explorador de carpetas y apertura real en el Explorador.
@@ -361,6 +387,22 @@ Comprobado en este equipo (Windows 11, build 26300):
   respaldo y «Abrir carpeta» mostró `backups` en el Explorador.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
+- Bandeja del sistema en la app nativa: el menú mostró **Abrir Drako / Isla
+  desactivada / Salir** con la isla apagada; al activarla desde Ajustes cambió a
+  **Ocultar isla**, y tras ocultarla desde la propia bandeja pasó a **Mostrar
+  isla**. «Abrir Drako» trajo la ventana al frente y «Salir» terminó el proceso.
+- Atajo global: `Ctrl+Shift+Space` enviado con `keybd_event` desde otra ventana
+  abrió Tareas con el cursor en el campo; Ajustes → Atajos mostró **Activo**. Con
+  la combinación ocupada el estado sería **No disponible** y la app seguiría
+  funcionando.
+- Posponer y deshacer en la app nativa: una tarea de prueba sin fecha pasó a
+  `2026-11-29 09:00` con «Mañana» (hora local en Rust, recordatorio rearmado) y
+  el borrado desde la fila mostró el aviso con **Deshacer**; al pulsarlo la fila
+  volvió con el mismo id y su fecha. La tarea de prueba se borró después.
+- Ventana recordada: la ventana principal se movió a (120, 90) y 1040×660, se
+  salió desde la bandeja y `.window-state.json` guardó solo `main`. Al reabrir,
+  la ventana apareció exactamente en esa posición y tamaño, y la isla siguió en
+  su posición propia (1844, 238 · 76×76) sin verse afectada.
 
 ## Siguientes pasos
 
