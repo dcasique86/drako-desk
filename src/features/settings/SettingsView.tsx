@@ -23,6 +23,7 @@ import {
   permissionsApi,
   setAutostart,
   settingsApi,
+  shortcutApi,
   voiceApi,
 } from "@/lib/bridge";
 import { PERMISSION_DEFINITIONS } from "@/lib/permissions";
@@ -36,6 +37,7 @@ import type {
   Memory,
   MemoryKind,
   PermissionKey,
+  ShortcutStatus,
   SystemInfo,
   VoiceOption,
 } from "@/lib/types";
@@ -147,6 +149,7 @@ export function SettingsView({
   const [backupsError, setBackupsError] = useState(false);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
+  const [shortcut, setShortcut] = useState<ShortcutStatus | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
@@ -200,6 +203,11 @@ export function SettingsView({
             setAutostartState(await getAutostart());
           } catch {
             setAutostartSupported(false);
+          }
+          try {
+            setShortcut(await shortcutApi.status());
+          } catch {
+            setShortcut(null);
           }
         } else {
           setAutostartSupported(false);
@@ -917,6 +925,36 @@ export function SettingsView({
                     checked={remindersEnabled}
                     onChange={(checked) => void toggleReminders(checked)}
                   />
+                </Section>
+
+                <Section
+                  title="Atajos"
+                  description="Acceso rápido sin salir de lo que estés haciendo."
+                >
+                  <div className="path-row">
+                    <div className="grow">
+                      <div className="path-label">Nueva tarea rápida</div>
+                      <div className="shortcut-keys">
+                        {(shortcut?.accelerator ?? "Ctrl+Shift+Space")
+                          .split("+")
+                          .map((key) => (
+                            <kbd className="shortcut-key" key={key}>
+                              {key}
+                            </kbd>
+                          ))}
+                      </div>
+                    </div>
+                    <Badge tone={shortcut?.available ? "success" : "warning"}>
+                      {shortcut ? (shortcut.available ? "Activo" : "No disponible") : "—"}
+                    </Badge>
+                  </div>
+                  {shortcut && !shortcut.available ? (
+                    <p className="shortcut-warning">
+                      <Icon name="alert" size={13} />
+                      Otra aplicación ya usa esta combinación. Drako sigue funcionando; el atajo
+                      global queda inactivo hasta que se libere.
+                    </p>
+                  ) : null}
                 </Section>
 
                 <Section title="Apariencia" description="Densidad de la interfaz.">

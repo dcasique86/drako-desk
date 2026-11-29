@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon } from "@/components/Icon";
+import { Icon, type IconName } from "@/components/Icon";
 import { drakoMood } from "@/components/DrakoFace";
 import { useConfirm, useToast } from "@/components/Overlays";
 import {
@@ -13,11 +13,23 @@ import {
 } from "@/components/ui";
 import { actionsApi, AppError, tasksApi } from "@/lib/bridge";
 import { formatFullDate, formatDayLabel, todayKey } from "@/lib/time";
-import type { ActionProposal, Task, TaskDraftInput } from "@/lib/types";
+import type { ActionProposal, DeferPreset, Task, TaskDraftInput } from "@/lib/types";
 
 type Filter = "pending" | "today" | "done" | "all";
 
 const PRIORITY_LABEL: Record<number, string> = { 0: "Baja", 1: "Normal", 2: "Alta" };
+
+const DEFER_OPTIONS: {
+  value: DeferPreset;
+  label: string;
+  hint: string;
+  icon: IconName;
+}[] = [
+  { value: "hour", label: "En una hora", hint: "", icon: "clock" },
+  { value: "tonight", label: "Esta noche", hint: "20:00", icon: "clock" },
+  { value: "tomorrow", label: "Mañana", hint: "09:00", icon: "calendar" },
+  { value: "weekend", label: "Fin de semana", hint: "10:00", icon: "calendar" },
+];
 
 const PROPOSAL_LABEL: Record<string, string> = {
   "task.create": "Nueva tarea",
@@ -43,7 +55,7 @@ function seedDraft(draft: {
   };
 }
 
-export function TasksView() {
+export function TasksView({ quickTaskNonce = 0 }: { quickTaskNonce?: number }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("pending");
@@ -53,6 +65,7 @@ export function TasksView() {
   const [dueTime, setDueTime] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deferOpen, setDeferOpen] = useState<string | null>(null);
 
   const [aiText, setAiText] = useState("");
   const [proposing, setProposing] = useState(false);
@@ -116,6 +129,30 @@ export function TasksView() {
     return () => window.removeEventListener("focus", reload);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Ctrl+Shift+Space: la ventana ya está aquí, solo hay que dejar el cursor
+  // en el campo de nueva tarea.
+  useEffect(() => {
+    if (!quickTaskNonce) return;
+    setDetailsOpen(false);
+    inputRef.current?.focus();
+    inputRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [quickTaskNonce]);
+
+  // Cerrar el menú de posposición al pulsar fuera o con Escape.
+  useEffect(() => {
+    if (!deferOpen) return;
+    const close = () => setDeferOpen(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDeferOpen(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [deferOpen]);
 
   const counts = useMemo(() => {
     const today = todayKey();
@@ -303,17 +340,58 @@ export function TasksView() {
   const remove = async (task: Task) => {
     const ok = await confirm({
       title: "Eliminar tarea",
-      description: `"${task.title}" se borrará de forma permanente.`,
+      description: `"${task.title}" se borrará. Tendrás unos segundos para deshacerlo desde el aviso.`,
       confirmLabel: "Eliminar",
       tone: "danger",
     });
     if (!ok) return;
     setTasks((current) => current.filter((item) => item.id !== task.id));
     try {
-      await tasksApi.remove(task.id);
+      const removed = await tasksApi.remove(task.id);
+      toast.push(`«${removed.title}» eliminada`, "neutral", {
+        label: "Deshacer",
+        onClick: () => void undoRemove(removed),
+      });
     } catch {
       toast.push("No se pudo eliminar la tarea", "danger");
       await load();
+    }
+  };
+
+  const undoRemove = async (task: Task) => {
+    try {
+      const restored = await tasksApi.restore(task);
+      setTasks((current) =>
+        current.some((item) => item.id === restored.id)
+          ? current.map((item) => (item.id === restored.id ? restored : item))
+          : [restored, ...current],
+      );
+      toast.push("Tarea restaurada", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo restaurar la tarea",
+        "danger",
+      );
+      await load();
+    }
+  };
+
+  const deferTask = async (task: Task, preset: DeferPreset) => {
+    setDeferOpen(null);
+    try {
+      const updated = await tasksApi.defer(task.id, preset);
+      setTasks((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      const when = updated.dueDate
+        ? `${formatDayLabel(updated.dueDate)}${updated.dueTime ? ` · ${updated.dueTime}` : ""}`
+        : "";
+      toast.push(when ? `Pospuesta a ${when}` : "Tarea pospuesta", "success");
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo posponer la tarea",
+        "danger",
+      );
     }
   };
 
@@ -681,7 +759,11 @@ export function TasksView() {
                 const isOverdue =
                   task.status === "pending" && task.dueDate !== null && task.dueDate < todayKey();
                 return (
-                  <li key={task.id} className="task-item" data-done={task.status === "done"}>
+                  <li
+                    key={task.id}
+                    className={`task-item${deferOpen === task.id ? " is-defer-open" : ""}`}
+                    data-done={task.status === "done"}
+                  >
                     <button
                       type="button"
                       className="task-check"
@@ -721,6 +803,42 @@ export function TasksView() {
                         ) : null}
                       </div>
                     </div>
+                    {task.status === "pending" ? (
+                      <div
+                        className="task-defer"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <IconButton
+                          icon="clock"
+                          label="Posponer tarea"
+                          size={14}
+                          className="task-defer-btn"
+                          aria-expanded={deferOpen === task.id}
+                          onClick={() =>
+                            setDeferOpen((current) => (current === task.id ? null : task.id))
+                          }
+                        />
+                        {deferOpen === task.id ? (
+                          <div className="defer-menu" role="menu">
+                            {DEFER_OPTIONS.map((option) => (
+                              <button
+                                key={option.value}
+                                type="button"
+                                role="menuitem"
+                                className="defer-option"
+                                onClick={() => void deferTask(task, option.value)}
+                              >
+                                <Icon name={option.icon} size={13} />
+                                <span className="defer-label">{option.label}</span>
+                                {option.hint ? (
+                                  <span className="defer-hint">{option.hint}</span>
+                                ) : null}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <IconButton
                       icon="trash"
                       label="Eliminar tarea"

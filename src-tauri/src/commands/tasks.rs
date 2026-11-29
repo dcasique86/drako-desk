@@ -1,3 +1,4 @@
+use chrono::{DateTime, Datelike, Duration, Local, NaiveTime};
 use rusqlite::{params, Connection, OptionalExtension};
 use tauri::State;
 
@@ -239,11 +240,127 @@ pub fn tasks_toggle(state: State<'_, AppState>, id: String) -> Result<Task, AppE
     set_completed(&conn, &id, task.status != "done")
 }
 
+/// Calcula la nueva fecha y hora para cada posposición. Se hace en hora
+/// local y con valores cerrados: el frontend nunca inventa una fecha.
+fn defer_target(preset: &str, now: DateTime<Local>) -> Result<(String, String), AppError> {
+    let at = |hour: u32, minute: u32| {
+        NaiveTime::from_hms_opt(hour, minute, 0).expect("hora de posposición válida")
+    };
+
+    let (date, time) = match preset {
+        "hour" => {
+            let target = now + Duration::hours(1);
+            (target.date_naive(), target.time())
+        }
+        "tonight" => {
+            let tonight = at(20, 0);
+            let date = if now.time() >= tonight {
+                now.date_naive() + Duration::days(1)
+            } else {
+                now.date_naive()
+            };
+            (date, tonight)
+        }
+        "tomorrow" => (now.date_naive() + Duration::days(1), at(9, 0)),
+        "weekend" => {
+            let to_saturday = (5 - now.weekday().num_days_from_monday() as i64).rem_euclid(7);
+            let mut date = now.date_naive() + Duration::days(to_saturday);
+            let morning = at(10, 0);
+            if date == now.date_naive() && now.time() >= morning {
+                // Sábado por la tarde: lo que queda del fin de semana es domingo.
+                date += Duration::days(1);
+            }
+            (date, morning)
+        }
+        _ => return Err(AppError::invalid("Posposición no válida.")),
+    };
+
+    Ok((
+        date.format("%Y-%m-%d").to_string(),
+        time.format("%H:%M").to_string(),
+    ))
+}
+
+/// Pospone la tarea a un momento conocido y vuelve a habilitar el
+/// recordatorio. No cambia el estado: una tarea pendiente sigue pendiente.
 #[tauri::command]
-pub fn tasks_delete(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+pub fn tasks_defer(
+    state: State<'_, AppState>,
+    id: String,
+    preset: String,
+) -> Result<Task, AppError> {
+    let (due_date, due_time) = defer_target(&preset, Local::now())?;
     let conn = state.conn()?;
+    let now = db::now_iso();
+
+    let changed = conn.execute(
+        "UPDATE tasks SET due_date = ?2, due_time = ?3, reminded_at = NULL,
+                          snoozed_until = NULL, updated_at = ?4
+         WHERE id = ?1",
+        params![id, due_date, due_time, now],
+    )?;
+    if changed == 0 {
+        return Err(AppError::not_found("la tarea"));
+    }
+
+    fetch(&conn, &id)
+}
+
+/// Devuelve la tarea borrada para poder deshacer desde el aviso.
+#[tauri::command]
+pub fn tasks_delete(state: State<'_, AppState>, id: String) -> Result<Task, AppError> {
+    let conn = state.conn()?;
+    let task = fetch(&conn, &id)?;
     conn.execute("DELETE FROM tasks WHERE id = ?1", params![id])?;
-    Ok(())
+    Ok(task)
+}
+
+/// Reinserta una tarea borrada con el mismo id. Si el id ya existe, se
+/// devuelve la fila actual: deshacer dos veces nunca duplica.
+#[tauri::command]
+pub fn tasks_restore(state: State<'_, AppState>, task: Task) -> Result<Task, AppError> {
+    let title = validate_title(&task.title)?;
+    let notes = validate_notes(task.notes)?;
+    let (due_date, due_time) = validate_due(task.due_date, task.due_time)?;
+    let status = match task.status.as_str() {
+        "pending" | "done" => task.status.clone(),
+        _ => return Err(AppError::invalid("Estado de tarea no válido.")),
+    };
+    let priority = task.priority.clamp(0, 2);
+    let source = if task.source == "ai" { "ai" } else { "manual" };
+    let created_at = if task.created_at.is_empty() {
+        db::now_iso()
+    } else {
+        task.created_at.clone()
+    };
+    let updated_at = if task.updated_at.is_empty() {
+        db::now_iso()
+    } else {
+        task.updated_at.clone()
+    };
+
+    let conn = state.conn()?;
+    conn.execute(
+        "INSERT INTO tasks (id, title, notes, status, priority, due_date, due_time,
+                            source, created_at, updated_at, completed_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(id) DO NOTHING",
+        params![
+            task.id,
+            title,
+            notes,
+            status,
+            priority,
+            due_date,
+            due_time,
+            source,
+            created_at,
+            updated_at,
+            task.completed_at
+        ],
+    )?;
+
+    fetch(&conn, &task.id)
 }
 
 #[tauri::command]
@@ -251,4 +368,78 @@ pub fn tasks_clear_completed(state: State<'_, AppState>) -> Result<usize, AppErr
     let conn = state.conn()?;
     let removed = conn.execute("DELETE FROM tasks WHERE status = 'done'", [])?;
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn local(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Local> {
+        Local
+            .with_ymd_and_hms(year, month, day, hour, minute, 0)
+            .single()
+            .expect("fecha local válida")
+    }
+
+    fn target(preset: &str, now: DateTime<Local>) -> (String, String) {
+        defer_target(preset, now).expect("posposición válida")
+    }
+
+    #[test]
+    fn posponer_una_hora_cruza_la_medianoche() {
+        assert_eq!(
+            target("hour", local(2026, 11, 26, 23, 30)),
+            ("2026-11-27".to_string(), "00:30".to_string())
+        );
+    }
+
+    #[test]
+    fn esta_noche_es_hoy_salvo_que_ya_haya_pasado() {
+        assert_eq!(
+            target("tonight", local(2026, 11, 26, 18, 0)),
+            ("2026-11-26".to_string(), "20:00".to_string())
+        );
+        assert_eq!(
+            target("tonight", local(2026, 11, 26, 21, 0)),
+            ("2026-11-27".to_string(), "20:00".to_string())
+        );
+    }
+
+    #[test]
+    fn manana_es_el_dia_siguiente_a_las_nueve() {
+        assert_eq!(
+            target("tomorrow", local(2026, 11, 26, 23, 0)),
+            ("2026-11-27".to_string(), "09:00".to_string())
+        );
+    }
+
+    #[test]
+    fn fin_de_semana_es_el_proximo_sabado_o_domingo() {
+        // Jueves 26 de noviembre de 2026 → sábado 28.
+        assert_eq!(
+            target("weekend", local(2026, 11, 26, 12, 0)),
+            ("2026-11-28".to_string(), "10:00".to_string())
+        );
+        // Sábado por la mañana → el mismo sábado.
+        assert_eq!(
+            target("weekend", local(2026, 11, 28, 8, 0)),
+            ("2026-11-28".to_string(), "10:00".to_string())
+        );
+        // Sábado por la tarde → domingo.
+        assert_eq!(
+            target("weekend", local(2026, 11, 28, 15, 0)),
+            ("2026-11-29".to_string(), "10:00".to_string())
+        );
+        // Domingo → sábado siguiente.
+        assert_eq!(
+            target("weekend", local(2026, 11, 29, 12, 0)),
+            ("2026-12-05".to_string(), "10:00".to_string())
+        );
+    }
+
+    #[test]
+    fn un_preset_desconocido_se_rechaza() {
+        assert!(defer_target("later", local(2026, 11, 26, 12, 0)).is_err());
+    }
 }

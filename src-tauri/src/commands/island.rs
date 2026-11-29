@@ -47,7 +47,9 @@ pub fn island_show(app: AppHandle) -> Result<(), AppError> {
     let window = island_window(&app)?;
     window
         .show()
-        .map_err(|err| AppError::new("ISLAND_SHOW", format!("No se pudo mostrar la isla: {err}")))
+        .map_err(|err| AppError::new("ISLAND_SHOW", format!("No se pudo mostrar la isla: {err}")))?;
+    crate::tray::refresh(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -55,7 +57,9 @@ pub fn island_hide(app: AppHandle) -> Result<(), AppError> {
     let window = island_window(&app)?;
     window
         .hide()
-        .map_err(|err| AppError::new("ISLAND_HIDE", format!("No se pudo ocultar la isla: {err}")))
+        .map_err(|err| AppError::new("ISLAND_HIDE", format!("No se pudo ocultar la isla: {err}")))?;
+    crate::tray::refresh(&app);
+    Ok(())
 }
 
 /// Cambia entre compacta, aviso y expandida: redimensiona, recentra y

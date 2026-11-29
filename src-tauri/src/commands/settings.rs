@@ -100,6 +100,7 @@ pub fn settings_set(
                     let _ = window.hide();
                 }
             }
+            crate::tray::refresh(&app);
         }
         "app.closeBehavior" => island::set_exit_on_close(value == "exit"),
         _ => {}

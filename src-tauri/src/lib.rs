@@ -5,7 +5,9 @@ mod error;
 mod extraction;
 mod island;
 mod models;
+mod shortcuts;
 mod state;
+mod tray;
 mod validation;
 mod voice;
 
@@ -38,6 +40,20 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![AUTOSTART_ARG]),
         ))
+        // La isla tiene su propia posición persistida (y cambia de tamaño a
+        // menudo): restaurar el estado de ventana la recolocaría mal.
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_denylist(&[island::LABEL])
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    shortcuts::on_pressed(app, event.state());
+                })
+                .build(),
+        )
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -79,6 +95,12 @@ pub fn run() {
             // La isla se crea después de la ventana principal (declarada en
             // tauri.conf.json) y comparte este mismo proceso, estado y SQLite.
             island::create(app.handle(), island_enabled)?;
+
+            // Acceso diario: atajo global para una tarea nueva y bandeja con
+            // Abrir / Isla / Salir. El atajo puede estar ocupado por otra app;
+            // en ese caso la app sigue funcionando y Ajustes lo avisa.
+            shortcuts::register(app.handle());
+            tray::build(app.handle())?;
 
             // El resumen diario también debe aparecer si la app ya estaba
             // abierta cuando llegaron las 08:00.
@@ -132,6 +154,8 @@ pub fn run() {
             commands::tasks::tasks_update,
             commands::tasks::tasks_toggle,
             commands::tasks::tasks_delete,
+            commands::tasks::tasks_restore,
+            commands::tasks::tasks_defer,
             commands::tasks::tasks_clear_completed,
             commands::reminders::tasks_snooze,
             commands::search::search_all,
@@ -191,6 +215,7 @@ pub fn run() {
             commands::backup::db_backup_list,
             commands::backup::db_backup_delete,
             commands::backup::db_backup_reveal,
+            shortcuts::shortcut_status,
             commands::island::island_show,
             commands::island::island_hide,
             commands::island::island_set_mode,

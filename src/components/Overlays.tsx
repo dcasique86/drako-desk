@@ -17,14 +17,20 @@ import { Button, IconButton } from "./ui";
 
 type ToastTone = "neutral" | "success" | "danger" | "warning";
 
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 interface ToastItem {
   id: number;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
 }
 
 interface ToastContextValue {
-  push: (message: string, tone?: ToastTone) => void;
+  push: (message: string, tone?: ToastTone, action?: ToastAction) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -68,13 +74,18 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   const toastId = useRef(0);
   const confirmId = useRef(0);
 
-  const push = useCallback((message: string, tone: ToastTone = "neutral") => {
-    const id = ++toastId.current;
-    setToasts((current) => [...current, { id, message, tone }]);
-    window.setTimeout(() => {
-      setToasts((current) => current.filter((toast) => toast.id !== id));
-    }, 3800);
-  }, []);
+  const push = useCallback(
+    (message: string, tone: ToastTone = "neutral", action?: ToastAction) => {
+      const id = ++toastId.current;
+      setToasts((current) => [...current, { id, message, tone, action }]);
+      // Las acciones necesitan algo más de tiempo para poder pulsarlas.
+      const lifetime = action ? 5000 : 3800;
+      window.setTimeout(() => {
+        setToasts((current) => current.filter((toast) => toast.id !== id));
+      }, lifetime);
+    },
+    [],
+  );
 
   const confirm = useCallback<ConfirmFn>((options) => {
     return new Promise<boolean>((resolve) => {
@@ -113,6 +124,18 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
                 size={15}
               />
               <span>{toast.message}</span>
+              {toast.action ? (
+                <button
+                  type="button"
+                  className="toast-action"
+                  onClick={() => {
+                    toast.action?.onClick();
+                    setToasts((current) => current.filter((item) => item.id !== toast.id));
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              ) : null}
             </div>
           ))}
         </div>

@@ -11,7 +11,7 @@ import { ActivityView } from "@/features/activity/ActivityView";
 import { MailView } from "@/features/mail/MailView";
 import { PcView } from "@/features/pc/PcView";
 import { SettingsView, type SettingsTab } from "@/features/settings/SettingsView";
-import { onAppNavigate } from "@/lib/bridge";
+import { onAppNavigate, onQuickTask } from "@/lib/bridge";
 
 const VIEW_KEY = "drako.lastView";
 const APP_VERSION = "0.1.0";
@@ -26,6 +26,7 @@ export function App() {
   const [view, setView] = useState<ViewId>(readView);
   const [searchOpen, setSearchOpen] = useState(false);
   const [chatTarget, setChatTarget] = useState<{ id: string; nonce: number } | null>(null);
+  const [quickTaskNonce, setQuickTaskNonce] = useState(0);
   const [settingsTarget, setSettingsTarget] = useState<{
     tab: SettingsTab;
     nonce: number;
@@ -44,6 +45,24 @@ export function App() {
       if (NAV_ITEMS.some((item) => item.id === next)) {
         navigate(next as ViewId);
       }
+    }).then((off) => {
+      if (alive) unlisten = off;
+      else off();
+    });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [navigate]);
+
+  // Ctrl+Shift+Space desde cualquier aplicación: trae la ventana y deja el
+  // formulario de tarea listo para escribir.
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void onQuickTask(() => {
+      navigate("tasks");
+      setQuickTaskNonce((current) => current + 1);
     }).then((off) => {
       if (alive) unlisten = off;
       else off();
@@ -129,7 +148,7 @@ export function App() {
           {view === "chat" ? (
             <ChatView onNavigate={navigate} conversationTarget={chatTarget} />
           ) : null}
-          {view === "tasks" ? <TasksView /> : null}
+          {view === "tasks" ? <TasksView quickTaskNonce={quickTaskNonce} /> : null}
           {view === "habits" ? <HabitsView /> : null}
           {view === "focus" ? <FocusView /> : null}
           {view === "activity" ? <ActivityView /> : null}

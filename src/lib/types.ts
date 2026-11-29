@@ -32,6 +32,14 @@ export interface NewTask {
   dueTime?: string | null;
 }
 
+/** Posposiciones rápidas que calcula Rust en hora local. */
+export type DeferPreset = "hour" | "tonight" | "tomorrow" | "weekend";
+
+export interface ShortcutStatus {
+  accelerator: string;
+  available: boolean;
+}
+
 export interface Habit {
   id: string;
   name: string;

@@ -867,6 +867,72 @@
   opacity: 1;
 }
 
+/* Posposición rápida: menú anclado a la fila. */
+
+.task-defer {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/* La fila abierta debe quedar por encima de las siguientes para que el
+   menú no quede tapado por su contexto de apilado. */
+.task-item.is-defer-open {
+  position: relative;
+  z-index: 30;
+}
+
+.task-defer-btn {
+  opacity: 0;
+}
+
+.task-item:hover .task-defer-btn,
+.task-defer-btn[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.defer-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 196px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-md);
+  animation: fade-up 140ms var(--ease-out) both;
+}
+
+.defer-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.defer-option:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.defer-label {
+  flex: 1;
+}
+
+.defer-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-disabled);
+}
+
 /* ---------------- Hábitos ---------------- */
 
 .habits-card {
@@ -1769,6 +1835,32 @@
   font-size: 11px;
   color: var(--text-secondary);
   word-break: break-all;
+}
+
+.shortcut-keys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.shortcut-key {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.shortcut-warning {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  font-size: var(--fs-xs);
+  color: var(--warning);
 }
 
 /* Registro de acciones (Ajustes → Datos) */

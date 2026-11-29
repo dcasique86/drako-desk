@@ -20,6 +20,7 @@ import type {
   ChatMessage,
   ChatSendResult,
   Conversation,
+  DeferPreset,
   DirListing,
   DirectoryRoot,
   DrakoMoodEvent,
@@ -36,6 +37,7 @@ import type {
   NewTask,
   PermissionKey,
   SearchResults,
+  ShortcutStatus,
   SpeechEndedEvent,
   SystemInfo,
   Task,
@@ -111,7 +113,12 @@ export const tasksApi = {
   toggle: (id: string) => call<Task>("tasks_toggle", { id }),
   /** Pospone el recordatorio sin cambiar la hora de la tarea. */
   snooze: (id: string, minutes = 10) => call<Task>("tasks_snooze", { id, minutes }),
-  remove: (id: string) => call<void>("tasks_delete", { id }),
+  /** Pospone la tarea a un momento conocido (hora local, calculado en Rust). */
+  defer: (id: string, preset: DeferPreset) => call<Task>("tasks_defer", { id, preset }),
+  /** Borra y devuelve la fila para poder deshacerla. */
+  remove: (id: string) => call<Task>("tasks_delete", { id }),
+  /** Reinserta una tarea borrada con el mismo id. */
+  restore: (task: Task) => call<Task>("tasks_restore", { task }),
   clearCompleted: () => call<number>("tasks_clear_completed"),
 };
 
@@ -391,6 +398,13 @@ export async function onAppNavigate(
   return listen<string>("app://navigate", (event) => handler(event.payload));
 }
 
+/** Atajo global `Ctrl+Shift+Space`: prepara una tarea nueva. */
+export async function onQuickTask(handler: () => void): Promise<() => void> {
+  if (!isDesktop) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("app://quick-task", () => handler());
+}
+
 /* ------------------------------------------------------------------ */
 /* Expresiones de Drako                                                */
 /* ------------------------------------------------------------------ */
@@ -436,6 +450,15 @@ export const backupApi = {
   remove: (path: string) => call<void>("db_backup_delete", { path }),
   /** Abre la carpeta de copias en el Explorador. */
   reveal: () => call<void>("db_backup_reveal"),
+};
+
+/* ------------------------------------------------------------------ */
+/* Atajos globales                                                     */
+/* ------------------------------------------------------------------ */
+
+export const shortcutApi = {
+  /** Indica si el atajo se pudo registrar (puede estar ocupado). */
+  status: () => call<ShortcutStatus>("shortcut_status"),
 };
 
 /* ================================================================== */
@@ -615,9 +638,47 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       return as(task);
     }
     case "tasks_delete": {
+      const task = d.tasks.find((t) => t.id === args.id);
+      if (!task) throw new AppError("NOT_FOUND", "Tarea no encontrada");
       d.tasks = d.tasks.filter((t) => t.id !== args.id);
       persist();
-      return as(undefined);
+      return as(task);
+    }
+    case "tasks_restore": {
+      const task = args.task as Task;
+      if (!d.tasks.some((t) => t.id === task.id)) d.tasks.push(task);
+      persist();
+      return as(d.tasks.find((t) => t.id === task.id));
+    }
+    case "tasks_defer": {
+      const task = d.tasks.find((t) => t.id === args.id);
+      if (!task) throw new AppError("NOT_FOUND", "Tarea no encontrada");
+
+      const preset = String(args.preset);
+      const now = new Date();
+      const target = new Date(now);
+      if (preset === "hour") {
+        target.setHours(target.getHours() + 1);
+      } else if (preset === "tonight") {
+        target.setHours(20, 0, 0, 0);
+        if (target <= now) target.setDate(target.getDate() + 1);
+      } else if (preset === "tomorrow") {
+        target.setDate(target.getDate() + 1);
+        target.setHours(9, 0, 0, 0);
+      } else if (preset === "weekend") {
+        target.setDate(target.getDate() + ((6 - target.getDay() + 7) % 7));
+        target.setHours(10, 0, 0, 0);
+        if (target <= now) target.setDate(target.getDate() + (target.getDay() === 6 ? 1 : 7));
+      } else {
+        throw new AppError("INVALID", "Posposición no válida");
+      }
+
+      const pad = (value: number) => String(value).padStart(2, "0");
+      task.dueDate = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`;
+      task.dueTime = `${pad(target.getHours())}:${pad(target.getMinutes())}`;
+      task.updatedAt = nowIso();
+      persist();
+      return as(task);
     }
     case "tasks_clear_completed": {
       const before = d.tasks.length;
@@ -1030,6 +1091,8 @@ async function browserBackend<T>(cmd: string, args: Record<string, unknown>): Pr
       throw new AppError("NOT_DESKTOP", "Las copias requieren la app de escritorio.");
     case "db_backup_reveal":
       throw new AppError("NOT_DESKTOP", "Abrir la carpeta de copias requiere la app de escritorio.");
+    case "shortcut_status":
+      return as({ accelerator: "Ctrl+Shift+Space", available: false } as ShortcutStatus);
     case "drako_mood":
       return as(undefined);
     case "search_all": {

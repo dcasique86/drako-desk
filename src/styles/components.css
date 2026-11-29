@@ -720,6 +720,26 @@
   color: var(--text-primary);
   animation: fade-up 240ms var(--ease-out) both;
   max-width: 380px;
+  pointer-events: auto;
+}
+
+.toast-action {
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.toast-action:hover {
+  background: var(--accent-ghost);
+  border-color: var(--accent);
+  color: var(--accent-soft);
 }
 
 .toast-success {
