@@ -149,6 +149,7 @@ export function SettingsView({
   const [backupsError, setBackupsError] = useState(false);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [deletingBackup, setDeletingBackup] = useState<string | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState<string | null>(null);
   const [shortcut, setShortcut] = useState<ShortcutStatus | null>(null);
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
@@ -335,6 +336,32 @@ export function SettingsView({
         err instanceof AppError ? err.message : "No se pudo abrir la carpeta de copias",
         "danger",
       );
+    }
+  };
+
+  const restoreBackup = async (entry: BackupEntry) => {
+    const ok = await confirm({
+      title: "Restaurar copia de seguridad",
+      description: `Se sustituirá la base de datos actual por ${entry.fileName}. Antes se guarda una copia del estado actual, así que podrás volver atrás. La app se recargará al terminar.`,
+      confirmLabel: "Restaurar copia",
+      tone: "danger",
+    });
+    if (!ok) return;
+
+    setRestoringBackup(entry.path);
+    try {
+      const result = await backupApi.restore(entry.path);
+      toast.push(
+        `Copia restaurada. El estado anterior quedó en ${result.safety.fileName}. Recargando…`,
+        "success",
+      );
+      window.setTimeout(() => window.location.reload(), 1200);
+    } catch (err) {
+      toast.push(
+        err instanceof AppError ? err.message : "No se pudo restaurar la copia",
+        "danger",
+      );
+      setRestoringBackup(null);
     }
   };
 
@@ -1708,7 +1735,7 @@ export function SettingsView({
 
                 <Section
                   title="Copia de seguridad"
-                  description="Una copia consistente de la base de datos, guardada en tu equipo. Se conservan las últimas 10."
+                  description="Una copia consistente de la base de datos, guardada en tu equipo. Se conservan las últimas 10. Restaurar sustituye la base actual y guarda antes una copia del estado que se reemplaza."
                   action={
                     <>
                       <Button
@@ -1757,10 +1784,21 @@ export function SettingsView({
                             </span>
                           </div>
                           <IconButton
+                            icon="restore"
+                            label={`Restaurar ${entry.fileName}`}
+                            size={14}
+                            disabled={
+                              restoringBackup === entry.path || deletingBackup === entry.path
+                            }
+                            onClick={() => void restoreBackup(entry)}
+                          />
+                          <IconButton
                             icon="trash"
                             label={`Borrar ${entry.fileName}`}
                             size={14}
-                            disabled={deletingBackup === entry.path}
+                            disabled={
+                              deletingBackup === entry.path || restoringBackup === entry.path
+                            }
                             onClick={() => void deleteBackup(entry)}
                           />
                         </li>

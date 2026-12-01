@@ -4,6 +4,7 @@ mod db;
 mod error;
 mod extraction;
 mod island;
+mod logging;
 mod models;
 mod shortcuts;
 mod state;
@@ -59,6 +60,12 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join("drako.db");
 
+            // El registro es diagnóstico: si la carpeta de logs no se puede
+            // resolver, la app debe arrancar igual.
+            if let Ok(log_dir) = app.path().app_log_dir() {
+                logging::init(&log_dir);
+            }
+            log::info!("Drako Desk {} arrancando", env!("CARGO_PKG_VERSION"));
             let conn = db::open(&db_path)?;
 
             // Los recuerdos temporales caducados hace más de un mes ya no
@@ -214,6 +221,7 @@ pub fn run() {
             commands::backup::db_backup_create,
             commands::backup::db_backup_list,
             commands::backup::db_backup_delete,
+            commands::backup::db_backup_restore,
             commands::backup::db_backup_reveal,
             shortcuts::shortcut_status,
             commands::island::island_show,

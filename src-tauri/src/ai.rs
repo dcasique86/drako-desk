@@ -177,11 +177,13 @@ async fn send_chat(
             // Un timeout casi siempre es el proveedor saturado, no un fallo
             // de configuración: conviene decirlo sin jerga técnica.
             if err.is_timeout() {
+                log::warn!("IA: timeout del proveedor");
                 return AppError::new(
                     "AI_TIMEOUT",
                     "El proveedor de IA tardó demasiado en responder. Inténtalo de nuevo en unos segundos.",
                 );
             }
+            log::warn!("IA: proveedor inalcanzable");
             AppError::new(
                 "AI_UNREACHABLE",
                 format!("No se pudo contactar con el proveedor de IA: {}", describe(&err)),
@@ -224,6 +226,7 @@ async fn send_chat(
             "El proveedor devolvió una respuesta vacía. Puede estar saturado o haber \
              rechazado el contenido: prueba otro modelo en Ajustes → Inteligencia artificial."
         };
+        log::warn!("IA: respuesta vacía (finish_reason={finish})");
         return Err(AppError::new("AI_EMPTY", message));
     }
 
@@ -241,6 +244,7 @@ fn status_error(status: reqwest::StatusCode, body: &str) -> AppError {
         _ => "AI_ERROR",
     };
 
+    log::warn!("IA: el proveedor respondió {} ({code})", status.as_u16());
     AppError::new(code, format!("El proveedor respondió {status}: {detail}"))
 }
 

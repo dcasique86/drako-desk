@@ -17,6 +17,7 @@ import type {
   AiConnectionTest,
   AppliedAction,
   BackupEntry,
+  BackupRestoreResult,
   ChatMessage,
   ChatSendResult,
   Conversation,
@@ -447,6 +448,8 @@ export const backupApi = {
   list: () => call<BackupEntry[]>("db_backup_list"),
   /** Crea una copia consistente y devuelve su ficha. */
   create: () => call<BackupEntry>("db_backup_create"),
+  /** Restaura una copia y devuelve la copia de seguridad del estado previo. */
+  restore: (path: string) => call<BackupRestoreResult>("db_backup_restore", { path }),
   remove: (path: string) => call<void>("db_backup_delete", { path }),
   /** Abre la carpeta de copias en el Explorador. */
   reveal: () => call<void>("db_backup_reveal"),

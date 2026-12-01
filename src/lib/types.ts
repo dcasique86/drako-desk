@@ -497,3 +497,8 @@ export interface BackupEntry {
   sizeBytes: number;
   createdAt: string;
 }
+
+export interface BackupRestoreResult {
+  restored: BackupEntry;
+  safety: BackupEntry;
+}

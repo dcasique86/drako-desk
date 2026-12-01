@@ -12,12 +12,14 @@ pub fn voice_status(state: State<'_, AppState>) -> VoiceStatus {
 /// Primer clic: empieza a grabar. Segundo clic: `voice_stop`.
 #[tauri::command]
 pub fn voice_start(app: AppHandle) -> Result<VoiceStatus, AppError> {
-    voice::start(&app)
+    voice::start(&app).inspect_err(|err| log::warn!("Dictado: {}", err.code))
 }
 
 #[tauri::command]
 pub async fn voice_stop(app: AppHandle) -> Result<VoiceStatus, AppError> {
-    voice::stop(&app).await
+    voice::stop(&app)
+        .await
+        .inspect_err(|err| log::warn!("Dictado: {}", err.code))
 }
 
 /// Descarta la grabación o el clip pendiente sin transcribirlo.
@@ -28,17 +30,19 @@ pub fn voice_cancel(app: AppHandle) -> Result<VoiceStatus, AppError> {
 
 #[tauri::command]
 pub async fn voice_transcribe(app: AppHandle) -> Result<Transcription, AppError> {
-    voice::transcribe(&app).await
+    voice::transcribe(&app)
+        .await
+        .inspect_err(|err| log::warn!("Transcripción: {}", err.code))
 }
 
 #[tauri::command]
 pub fn voice_speak(app: AppHandle, text: String) -> Result<(), AppError> {
-    voice::speak(&app, &text)
+    voice::speak(&app, &text).inspect_err(|err| log::warn!("Lectura en voz alta: {}", err.code))
 }
 
 #[tauri::command]
 pub fn voice_stop_speaking(app: AppHandle) -> Result<(), AppError> {
-    voice::stop_speaking(&app)
+    voice::stop_speaking(&app).inspect_err(|err| log::warn!("Lectura en voz alta: {}", err.code))
 }
 
 #[tauri::command]

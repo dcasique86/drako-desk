@@ -152,6 +152,7 @@ pub fn start_daily_digest(app: AppHandle) {
         };
         if let Ok(Some(notice)) = take_digest_if_due(&conn, Local::now()) {
             drop(conn);
+            log::info!("Resumen diario entregado");
             island::emit_notice(&app, &notice);
         }
     });

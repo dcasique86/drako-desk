@@ -146,6 +146,7 @@ pub fn start(app: AppHandle) {
         let Ok(Some(reminder)) = due else {
             continue;
         };
+        log::info!("Recordatorio entregado (tarea {})", reminder.id);
         let notice = reminder_notice(&reminder);
 
         if island::island_enabled() {

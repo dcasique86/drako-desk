@@ -6,11 +6,12 @@ interfaz React/TypeScript con CSS propio y almacenamiento local en SQLite.
 > **Estado:** versión inicial funcional (0.1.0). La interfaz, la navegación, las
 > tareas, los hábitos, el enfoque, la actividad, la memoria, los permisos,
 > **Drako Island**, los **recordatorios**, la **bandeja del sistema**, el **atajo
-> global** y las **copias de seguridad** funcionan sobre una base de datos local
-> real. La IA está implementada para el chat, las propuestas de tareas, la
-> extracción de memoria y el dictado, pero requiere una clave propia. La voz y la
-> lectura en voz alta ya funcionan; el correo real es lo único que sigue pendiente
-> de su fase. La app nunca simula respuestas ni datos falsos.
+> global**, las **copias de seguridad** con restauración guiada y el **registro
+> de diagnóstico** funcionan sobre una base de datos local real. La IA está
+> implementada para el chat, las propuestas de tareas, la extracción de memoria y
+> el dictado, pero requiere una clave propia. La voz y la lectura en voz alta ya
+> funcionan; el correo real es lo único que sigue pendiente de su fase. La app
+> nunca simula respuestas ni datos falsos.
 
 ## Requisitos del equipo
 
@@ -110,7 +111,8 @@ src-tauri/
 | Recordatorios: tareas con hora avisan en la isla | ✅ Completar o posponer desde el aviso |
 | Búsqueda global `Ctrl+K`: tareas, hábitos, recuerdos y mensajes | ✅ Índice FTS5 local, resultados agrupados |
 | Auditoría de acciones sobre Windows | ✅ Registro local de carpetas exploradas, rutas abiertas y apps iniciadas |
-| Copias de seguridad locales | ✅ Crear, listar y borrar; 10 más recientes, con `integrity_check` |
+| Copias de seguridad locales | ✅ Crear, listar, restaurar y borrar; 10 más recientes, con `integrity_check` y red de seguridad previa |
+| Registro de diagnóstico local | ✅ Rotativo (2 MB × 5), sin claves ni contenido privado |
 | Instancia única | ✅ Abrirla de nuevo trae al frente la ventana existente |
 | Bandeja del sistema y atajo global | ✅ Menú Abrir/Isla/Salir y `Ctrl+Shift+Space` para una tarea nueva |
 | Posponer tareas y deshacer borrado | ✅ Presets de hora local y ventana de 5 s para restaurar |
@@ -297,9 +299,25 @@ de búsqueda `search_fts` (tabla virtual FTS5, reconstruible desde las demás).
 - **Cuántas.** Se conservan las 10 más recientes; las anteriores se eliminan al
   crear una nueva. Ajustes → Datos permite crear, abrir la carpeta y borrar
   copias con confirmación.
-- **Restaurar** todavía no está en la interfaz: se hace cerrando la app y
-  sustituyendo `drako.db` por la copia (junto con sus archivos `-wal` y `-shm`).
-  Está previsto un flujo guiado con copia previa.
+- **Restaurar.** Desde Ajustes → Datos, el botón de cada copia pide confirmación.
+  Antes de tocar nada se crea una copia del estado actual (la «red de seguridad»),
+  la restauración se aplica página a página con la API de backup de SQLite —sin
+  cerrar la conexión ni pelear con WAL— y, si la copia venía de un esquema
+  anterior, se migra al vuelo. Al terminar la app se recarga y la copia de
+  seguridad queda listada por si hace falta volver atrás. Una copia de un
+  esquema más nuevo que esta versión se rechaza en lugar de dejar la base a
+  medias.
+
+### Diagnóstico
+
+- **Dónde.** `%LOCALAPPDATA%\com.drako.desk\logs\drako.log`.
+- **Qué se escribe.** Arranque y versión de esquema, copias creadas,
+  restauradas y borradas, recordatorios y resumen diario entregados, y códigos
+  de error de IA y voz (`AI_TIMEOUT`, `RATE_LIMITED`, `VOICE_*`…).
+- **Qué no se escribe.** Títulos de tareas, mensajes de chat, recuerdos, rutas
+  completas del perfil ni claves de API. Los errores del proveedor se anotan
+  por código, nunca por cuerpo.
+- **Rotación.** 2 MB por archivo; se conservan los cinco anteriores.
 
 La app es de instancia única: abrirla de nuevo trae al frente la ventana que ya
 está viva en lugar de crear una segunda isla u otro proceso sobre la misma base.
@@ -385,6 +403,17 @@ Comprobado en este equipo (Windows 11, build 26300):
   (1 hábito, 1 recuerdo, 10 mensajes, 18 ajustes, 1 acción). El borrado pidió
   confirmación con el nombre y dejó la carpeta vacía; una segunda copia quedó como
   respaldo y «Abrir carpeta» mostró `backups` en el Explorador.
+- Restauración de copias: 94 pruebas de Rust (antes 91). Las nuevas comprueban que
+  la copia recupera los datos, que los cambios posteriores desaparecen, que la
+  red de seguridad conserva el estado sustituido, que una copia de un esquema más
+  nuevo se rechaza y que una copia dañada no toca la base viva. El botón de la
+  interfaz está pendiente de una comprobación manual en la app nativa.
+- Registro de diagnóstico: el logger solo se instala en el arranque de la app, así
+  que las pruebas no escriben archivos. La rotación y el saneado se revisaron por
+  código: solo se registran códigos, estados y nombres de archivo.
+- CI: `.github/workflows/ci.yml` ejecuta `npm ci`, `npm run build`,
+  `cargo test --lib` y `cargo clippy --all-targets -D warnings` en cada push a
+  `master` y en cada pull request.
 - Proveedor saturado: la app distingue un timeout (mensaje claro y reintento) de
   un error de red, y nunca inventa respuestas ni guarda nada sin confirmación.
 - Bandeja del sistema en la app nativa: el menú mostró **Abrir Drako / Isla

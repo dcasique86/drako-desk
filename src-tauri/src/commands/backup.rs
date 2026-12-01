@@ -25,6 +25,15 @@ pub struct BackupEntry {
     pub created_at: String,
 }
 
+/// Resultado de una restauración: la copia que quedó activa y la copia de
+/// seguridad que se hizo del estado anterior justo antes de sustituirlo.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRestoreResult {
+    pub restored: BackupEntry,
+    pub safety: BackupEntry,
+}
+
 fn backups_dir(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join("backups")
 }
@@ -141,16 +150,8 @@ fn prune(dir: &Path) -> Result<usize, AppError> {
 }
 
 /// Comprueba que la copia se puede abrir, que no está corrupta y que
-/// conserva el esquema esperado. Una copia que no pasa esto no se deja en
-/// disco: sería una falsa sensación de seguridad.
-fn validate(path: &Path, expected_version: i64) -> Result<(), AppError> {
-    let conn = Connection::open(path).map_err(|err| {
-        AppError::new(
-            "BACKUP_INVALID",
-            format!("La copia no se pudo abrir: {err}"),
-        )
-    })?;
-
+/// conserva el esquema esperado. Devuelve la versión de esquema encontrada.
+fn inspect(conn: &Connection) -> Result<i64, AppError> {
     let integrity: String = conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(|err| {
@@ -174,12 +175,6 @@ fn validate(path: &Path, expected_version: i64) -> Result<(), AppError> {
                 format!("La copia no tiene versión legible: {err}"),
             )
         })?;
-    if version != expected_version {
-        return Err(AppError::new(
-            "BACKUP_INVALID",
-            format!("La copia quedó en la versión {version} y se esperaba {expected_version}."),
-        ));
-    }
 
     let has_settings: i64 = conn
         .query_row(
@@ -197,6 +192,27 @@ fn validate(path: &Path, expected_version: i64) -> Result<(), AppError> {
         return Err(AppError::new(
             "BACKUP_INVALID",
             "La copia no parece una base de datos de Drako Desk.",
+        ));
+    }
+
+    Ok(version)
+}
+
+/// Una copia recién creada debe estar exactamente en la versión de esta app:
+/// si no, se borra para no dejar una falsa sensación de seguridad.
+fn validate(path: &Path, expected_version: i64) -> Result<(), AppError> {
+    let conn = Connection::open(path).map_err(|err| {
+        AppError::new(
+            "BACKUP_INVALID",
+            format!("La copia no se pudo abrir: {err}"),
+        )
+    })?;
+
+    let version = inspect(&conn)?;
+    if version != expected_version {
+        return Err(AppError::new(
+            "BACKUP_INVALID",
+            format!("La copia quedó en la versión {version} y se esperaba {expected_version}."),
         ));
     }
 
@@ -241,7 +257,102 @@ fn create(conn: &Connection, data_dir: &str) -> Result<BackupEntry, AppError> {
     }
 
     let _ = prune(&dir);
-    entry_for(&target)
+    let entry = entry_for(&target)?;
+    log::info!("Copia de seguridad creada: {}", entry.file_name);
+    Ok(entry)
+}
+
+/// Copia página a página `source` sobre la conexión viva. Es la forma segura
+/// de restaurar con WAL activo: no hay que cerrar la conexión ni sustituir
+/// archivos a mano, y las lecturas de otros hilos quedan bloqueadas por el
+/// `Mutex` mientras dura.
+fn overwrite(conn: &mut Connection, source: &Connection) -> Result<(), AppError> {
+    let backup = rusqlite::backup::Backup::new(source, conn).map_err(|err| {
+        AppError::new(
+            "BACKUP_RESTORE",
+            format!("No se pudo preparar la restauración: {err}"),
+        )
+    })?;
+    backup
+        .run_to_completion(64, std::time::Duration::from_millis(25), None)
+        .map_err(|err| {
+            AppError::new(
+                "BACKUP_RESTORE",
+                format!("No se pudo restaurar la copia: {err}"),
+            )
+        })?;
+    Ok(())
+}
+
+/// Si la restauración falla a mitad, intenta devolver la base al estado
+/// anterior con la copia de seguridad que se acaba de crear.
+fn rollback(conn: &mut Connection, safety_path: &str) {
+    if let Ok(safety) = Connection::open(safety_path) {
+        let _ = overwrite(conn, &safety);
+    }
+}
+
+fn restore(
+    conn: &mut Connection,
+    data_dir: &str,
+    path: &str,
+) -> Result<BackupRestoreResult, AppError> {
+    let dir = backups_dir(data_dir);
+    let target = resolve(&dir, path)?;
+
+    let source = Connection::open_with_flags(
+        &target,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(|err| {
+        AppError::new(
+            "BACKUP_INVALID",
+            format!("La copia no se pudo abrir: {err}"),
+        )
+    })?;
+
+    let version = inspect(&source)?;
+    if version > crate::db::CURRENT_VERSION {
+        return Err(AppError::new(
+            "BACKUP_VERSION",
+            format!(
+                "La copia usa el esquema {version} y esta versión de Drako Desk solo entiende \
+                 hasta el {}. Actualiza la app para restaurarla.",
+                crate::db::CURRENT_VERSION
+            ),
+        ));
+    }
+
+    // Red de seguridad: si algo sale mal a mitad, se puede volver atrás.
+    let safety = create(conn, data_dir)?;
+
+    if let Err(err) = overwrite(conn, &source) {
+        rollback(conn, &safety.path);
+        return Err(err);
+    }
+
+    // Una copia antigua se migra aquí; una actual no cambia nada.
+    if let Err(err) = crate::db::migrate(conn) {
+        rollback(conn, &safety.path);
+        return Err(err);
+    }
+
+    let integrity: String = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if integrity != "ok" {
+        rollback(conn, &safety.path);
+        return Err(AppError::new(
+            "BACKUP_RESTORE",
+            "La copia se aplicó pero la base quedó dañada; se restauró el estado anterior.",
+        ));
+    }
+
+    let restored = entry_for(&target)?;
+    log::info!(
+        "Copia restaurada: {} (seguridad: {})",
+        restored.file_name,
+        safety.file_name
+    );
+    Ok(BackupRestoreResult { restored, safety })
 }
 
 fn resolve(dir: &Path, path: &str) -> Result<PathBuf, AppError> {
@@ -267,7 +378,7 @@ fn resolve(dir: &Path, path: &str) -> Result<PathBuf, AppError> {
 
     if parent != expected {
         return Err(AppError::invalid(
-            "Solo se pueden borrar copias de la carpeta de Drako Desk.",
+            "Solo se pueden usar copias de la carpeta de Drako Desk.",
         ));
     }
 
@@ -294,7 +405,26 @@ pub fn db_backup_delete(state: State<'_, AppState>, path: String) -> Result<(), 
             "BACKUP_DELETE",
             format!("No se pudo borrar la copia: {err}"),
         )
-    })
+    })?;
+    log::info!(
+        "Copia de seguridad borrada: {}",
+        target
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default()
+    );
+    Ok(())
+}
+
+/// Restaura una copia sobre la base viva. Crea antes una copia del estado
+/// actual y devuelve ambas fichas para que la UI pueda avisar.
+#[tauri::command]
+pub fn db_backup_restore(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<BackupRestoreResult, AppError> {
+    let mut conn = state.conn()?;
+    restore(&mut conn, &state.data_dir, &path)
 }
 
 #[tauri::command]
@@ -357,7 +487,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 1);
-        assert_eq!(version, 5);
+        assert_eq!(version, db::CURRENT_VERSION);
 
         drop(copy);
         drop(conn);
@@ -413,6 +543,100 @@ mod tests {
         assert!(resolve(&backups, outside.to_str().unwrap()).is_err());
         assert!(resolve(&backups, "C:\\Windows\\system32\\config\\SAM").is_err());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn la_restauracion_recupera_los_datos_y_guarda_el_estado_anterior() {
+        let dir = temp_dir("restaurar");
+        let mut conn = seeded(&dir);
+
+        let entry = create(&conn, dir.to_str().unwrap()).expect("copia creada");
+
+        // Después de la copia la base cambia: se borra t1 y se crea t2.
+        conn.execute("DELETE FROM tasks WHERE id = 't1'", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO tasks (id, title, status, priority, created_at, updated_at)
+             VALUES ('t2', 'Tarea posterior', 'pending', 1, '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+
+        let result =
+            restore(&mut conn, dir.to_str().unwrap(), &entry.path).expect("restauración");
+
+        let t1: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tasks WHERE id = 't1'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let t2: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tasks WHERE id = 't2'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(t1, 1, "la copia recupera la tarea original");
+        assert_eq!(t2, 0, "los cambios posteriores desaparecen");
+        assert_eq!(result.restored.file_name, entry.file_name);
+
+        // La red de seguridad conserva justo el estado que se sustituyó.
+        let safety = Connection::open(&result.safety.path).expect("copia de seguridad");
+        let safety_t2: i64 = safety
+            .query_row("SELECT COUNT(*) FROM tasks WHERE id = 't2'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(safety_t2, 1);
+
+        drop(safety);
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn una_copia_de_una_version_mas_nueva_no_se_restaura() {
+        let dir = temp_dir("version");
+        let mut conn = seeded(&dir);
+        let entry = create(&conn, dir.to_str().unwrap()).expect("copia creada");
+
+        {
+            let copy = Connection::open(&entry.path).expect("copia abierta");
+            copy.pragma_update(None, "user_version", db::CURRENT_VERSION + 1)
+                .unwrap();
+        }
+
+        let err = restore(&mut conn, dir.to_str().unwrap(), &entry.path).unwrap_err();
+        assert_eq!(err.code, "BACKUP_VERSION");
+
+        // La base viva no se tocó.
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn una_copia_danada_no_toca_la_base_viva() {
+        let dir = temp_dir("restaurar-danada");
+        let mut conn = seeded(&dir);
+        let backups = dir.join("backups");
+        fs::create_dir_all(&backups).unwrap();
+        let bad = backups.join("drako-20260101-000000.db");
+        fs::write(&bad, b"esto no es sqlite").unwrap();
+
+        let err = restore(&mut conn, dir.to_str().unwrap(), bad.to_str().unwrap()).unwrap_err();
+        assert_eq!(err.code, "BACKUP_INVALID");
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+
+        drop(conn);
         let _ = fs::remove_dir_all(&dir);
     }
 }

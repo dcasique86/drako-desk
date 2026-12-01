@@ -8,6 +8,11 @@ use crate::error::AppError;
 pub const DEFAULT_AI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_AI_MODEL: &str = "gpt-4o-mini";
 
+/// Última versión de esquema que entiende esta compilación. Una copia de
+/// seguridad con una versión mayor viene de una app más nueva y se rechaza:
+/// restaurarla dejaría la base en un estado que este binario no sabe leer.
+pub const CURRENT_VERSION: i64 = 5;
+
 pub const PERMISSION_KEYS: [&str; 6] = [
     "pc.system_info",
     "pc.read_files",
@@ -31,10 +36,15 @@ pub fn open(path: &Path) -> Result<Connection, AppError> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     migrate(&conn)?;
+    log::info!("Base de datos lista (esquema v{})", schema_version(&conn)?);
     Ok(conn)
 }
 
-fn migrate(conn: &Connection) -> Result<(), AppError> {
+pub fn schema_version(conn: &Connection) -> Result<i64, AppError> {
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+pub(crate) fn migrate(conn: &Connection) -> Result<(), AppError> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
 
     if version < 1 {
@@ -291,7 +301,7 @@ fn migrate(conn: &Connection) -> Result<(), AppError> {
         )?;
     }
 
-    if version < 5 {
+    if version < CURRENT_VERSION {
         conn.execute_batch(
             r#"
             BEGIN;
@@ -417,7 +427,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version");
-        assert_eq!(version, 5);
+        assert_eq!(version, CURRENT_VERSION);
 
         assert!(is_granted(&conn, "pc.system_info").expect("permiso"));
         assert!(!is_granted(&conn, "pc.read_files").expect("permiso"));
